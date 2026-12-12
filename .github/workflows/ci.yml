@@ -59,7 +59,7 @@ jobs:
       - name: Set up Rust
         uses: dtolnay/rust-toolchain@stable
         with:
-          components: clippy
+          components: clippy, rustfmt
 
       - name: Cache cargo
         uses: actions/cache@v4
@@ -74,9 +74,11 @@ jobs:
       - name: Check
         run: cargo check --manifest-path server/Cargo.toml
 
+      - name: Format
+        run: cargo fmt --manifest-path server/Cargo.toml --check
+
       - name: Test
         run: cargo test --manifest-path server/Cargo.toml
 
       - name: Clippy
         run: cargo clippy --manifest-path server/Cargo.toml -- -D warnings
-        continue-on-error: true
