@@ -2,7 +2,7 @@ use std::io::Cursor;
 
 use axum::{
     extract::{Multipart, Path, State},
-    http::{header, StatusCode},
+    http::{StatusCode, header},
     response::IntoResponse,
 };
 use axum_extra::extract::cookie::SignedCookieJar;
@@ -52,19 +52,21 @@ pub fn compress_image(source: &[u8], max_dimension: u32) -> Result<Vec<u8>, Stri
 }
 
 pub async fn avatar_updated_at(state: &AppState, user_id: &str) -> Option<String> {
-    sqlx::query_as::<_, (String,)>(sql("SELECT updated_at FROM user_avatars WHERE user_id = $1"))
-        .bind(user_id)
-        .fetch_optional(&state.db)
-        .await
-        .ok()
-        .flatten()
-        .map(|(updated_at,)| updated_at)
+    sqlx::query_as::<_, (String,)>(sql(
+        "SELECT updated_at FROM user_avatars WHERE user_id = $1",
+    ))
+    .bind(user_id)
+    .fetch_optional(&state.db)
+    .await
+    .ok()
+    .flatten()
+    .map(|(updated_at,)| updated_at)
 }
 
 pub async fn get_avatar(
     State(state): State<AppState>,
     jar: SignedCookieJar,
-) -> Result<impl IntoResponse, (StatusCode, String)> {
+) -> Result<impl IntoResponse + use<>, (StatusCode, String)> {
     let user_id = session_user_id(&jar)?;
     avatar_response(&state, &user_id).await
 }
@@ -73,22 +75,29 @@ pub async fn get_user_avatar(
     State(state): State<AppState>,
     _signed_in: crate::accounts::signed_in::SignedInUser,
     Path(user_id): Path<String>,
-) -> Result<impl IntoResponse, (StatusCode, String)> {
+) -> Result<impl IntoResponse + use<>, (StatusCode, String)> {
     avatar_response(&state, &user_id).await
 }
 
-async fn avatar_response(state: &AppState, user_id: &str) -> Result<impl IntoResponse, (StatusCode, String)> {
-    let avatar = sqlx::query_as::<_, (Vec<u8>,)>(sql("SELECT data FROM user_avatars WHERE user_id = $1"))
-        .bind(user_id)
-        .fetch_optional(&state.db)
-        .await
-        .map_err(crate::http::server_errors::hidden)?;
+async fn avatar_response(
+    state: &AppState,
+    user_id: &str,
+) -> Result<impl IntoResponse + use<>, (StatusCode, String)> {
+    let avatar =
+        sqlx::query_as::<_, (Vec<u8>,)>(sql("SELECT data FROM user_avatars WHERE user_id = $1"))
+            .bind(user_id)
+            .fetch_optional(&state.db)
+            .await
+            .map_err(crate::http::server_errors::hidden)?;
 
     match avatar {
         Some((data,)) => Ok((
             [
                 (header::CONTENT_TYPE, AVATAR_MIME_TYPE),
-                (header::CACHE_CONTROL, "private, max-age=31536000, immutable"),
+                (
+                    header::CACHE_CONTROL,
+                    "private, max-age=31536000, immutable",
+                ),
             ],
             data,
         )),
@@ -115,12 +124,15 @@ pub async fn upload_avatar(
         .to_vec();
     crate::integrations::virus_scan::check(&source, "The picture").await?;
 
-    let compressed = tokio::task::spawn_blocking(move || compress_image(&source, MAX_AVATAR_DIMENSION))
-        .await
-        .map_err(crate::http::server_errors::hidden)?
-        .map_err(|e| (StatusCode::BAD_REQUEST, e))?;
+    let compressed =
+        tokio::task::spawn_blocking(move || compress_image(&source, MAX_AVATAR_DIMENSION))
+            .await
+            .map_err(crate::http::server_errors::hidden)?
+            .map_err(|e| (StatusCode::BAD_REQUEST, e))?;
 
-    let updated_at = chrono::Utc::now().format("%Y-%m-%d %H:%M:%S%.3f").to_string();
+    let updated_at = chrono::Utc::now()
+        .format("%Y-%m-%d %H:%M:%S%.3f")
+        .to_string();
 
     sqlx::query(sql("DELETE FROM user_avatars WHERE user_id = $1"))
         .bind(&user_id)
@@ -128,13 +140,15 @@ pub async fn upload_avatar(
         .await
         .map_err(crate::http::server_errors::hidden)?;
 
-    sqlx::query(sql("INSERT INTO user_avatars (user_id, data, updated_at) VALUES ($1, $2, $3)"))
-        .bind(&user_id)
-        .bind(&compressed)
-        .bind(&updated_at)
-        .execute(&state.db)
-        .await
-        .map_err(crate::http::server_errors::hidden)?;
+    sqlx::query(sql(
+        "INSERT INTO user_avatars (user_id, data, updated_at) VALUES ($1, $2, $3)",
+    ))
+    .bind(&user_id)
+    .bind(&compressed)
+    .bind(&updated_at)
+    .execute(&state.db)
+    .await
+    .map_err(crate::http::server_errors::hidden)?;
 
     Ok(updated_at)
 }
