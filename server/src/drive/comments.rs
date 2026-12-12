@@ -1,15 +1,15 @@
+use crate::accounts::signed_in::SignedInUser;
+use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
-use axum::Json;
-use crate::accounts::signed_in::SignedInUser;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::db::{sql_owned, timestamp_now};
-use crate::drive::people::{load_people, PersonSummary};
-use crate::drive::review_target::{review_access, ReviewKind, ReviewTarget};
-use crate::sharing::access::{self, AccessRole};
 use crate::AppState;
+use crate::db::{sql_owned, timestamp_now};
+use crate::drive::people::{PersonSummary, load_people};
+use crate::drive::review_target::{ReviewKind, ReviewTarget, review_access};
+use crate::sharing::access::{self, AccessRole};
 
 type ApiError = (StatusCode, String);
 
@@ -51,7 +51,20 @@ pub struct UpdateCommentRequest {
     pub assigned_to: Option<String>,
 }
 
-type CommentRow = (String, String, Option<String>, String, String, i64, Option<String>, Option<String>, Option<String>, String, Option<String>, Option<String>);
+type CommentRow = (
+    String,
+    String,
+    Option<String>,
+    String,
+    String,
+    i64,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    String,
+    Option<String>,
+    Option<String>,
+);
 
 fn select_comments(kind: ReviewKind) -> String {
     format!(
@@ -72,7 +85,10 @@ fn not_found() -> ApiError {
 fn clean_content(content: &str) -> Result<String, ApiError> {
     let trimmed = content.trim();
     if trimmed.is_empty() {
-        return Err((StatusCode::BAD_REQUEST, "Comment cannot be empty".to_string()));
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "Comment cannot be empty".to_string(),
+        ));
     }
     if trimmed.len() > MAX_COMMENT_LENGTH {
         return Err((StatusCode::BAD_REQUEST, "Comment is too long".to_string()));
@@ -81,39 +97,73 @@ fn clean_content(content: &str) -> Result<String, ApiError> {
 }
 
 async fn to_views(state: &AppState, kind: ReviewKind, rows: Vec<CommentRow>) -> Vec<CommentView> {
-    let author_ids: Vec<String> = rows.iter().flat_map(|row| std::iter::once(row.3.clone()).chain(row.11.clone())).collect();
+    let author_ids: Vec<String> = rows
+        .iter()
+        .flat_map(|row| std::iter::once(row.3.clone()).chain(row.11.clone()))
+        .collect();
     let directory = load_people(state, &author_ids).await;
     rows.into_iter()
-        .map(|(id, target_id, parent_id, user_id, content, resolved, anchor_start, anchor_end, quoted_text, created_at, updated_at, assigned_to)| CommentView {
-            author: directory.get(&user_id).cloned(),
-            assignee: assigned_to.as_ref().and_then(|assignee_id| directory.get(assignee_id).cloned()),
-            assigned_to,
-            target: ReviewTarget::new(kind, target_id),
-            id,
-            parent_id,
-            user_id,
-            content,
-            resolved: resolved != 0,
-            anchor_start,
-            anchor_end,
-            quoted_text,
-            created_at,
-            updated_at,
-        })
+        .map(
+            |(
+                id,
+                target_id,
+                parent_id,
+                user_id,
+                content,
+                resolved,
+                anchor_start,
+                anchor_end,
+                quoted_text,
+                created_at,
+                updated_at,
+                assigned_to,
+            )| CommentView {
+                author: directory.get(&user_id).cloned(),
+                assignee: assigned_to
+                    .as_ref()
+                    .and_then(|assignee_id| directory.get(assignee_id).cloned()),
+                assigned_to,
+                target: ReviewTarget::new(kind, target_id),
+                id,
+                parent_id,
+                user_id,
+                content,
+                resolved: resolved != 0,
+                anchor_start,
+                anchor_end,
+                quoted_text,
+                created_at,
+                updated_at,
+            },
+        )
         .collect()
 }
 
-async fn load_comment(state: &AppState, kind: ReviewKind, comment_id: &str) -> Result<CommentView, ApiError> {
-    let row = sqlx::query_as::<_, CommentRow>(sql_owned(format!("{} WHERE id = $1", select_comments(kind))))
-        .bind(comment_id)
-        .fetch_optional(&state.db)
+async fn load_comment(
+    state: &AppState,
+    kind: ReviewKind,
+    comment_id: &str,
+) -> Result<CommentView, ApiError> {
+    let row = sqlx::query_as::<_, CommentRow>(sql_owned(format!(
+        "{} WHERE id = $1",
+        select_comments(kind)
+    )))
+    .bind(comment_id)
+    .fetch_optional(&state.db)
+    .await
+    .map_err(internal_error)?
+    .ok_or_else(not_found)?;
+    to_views(state, kind, vec![row])
         .await
-        .map_err(internal_error)?
-        .ok_or_else(not_found)?;
-    to_views(state, kind, vec![row]).await.pop().ok_or_else(not_found)
+        .pop()
+        .ok_or_else(not_found)
 }
 
-async fn thread_root(state: &AppState, target: &ReviewTarget, parent_id: &str) -> Result<String, ApiError> {
+async fn thread_root(
+    state: &AppState,
+    target: &ReviewTarget,
+    parent_id: &str,
+) -> Result<String, ApiError> {
     let kind = target.kind();
     let statement = format!(
         "SELECT id, parent_id FROM {} WHERE id = $1 AND {} = $2",
@@ -130,26 +180,43 @@ async fn thread_root(state: &AppState, target: &ReviewTarget, parent_id: &str) -
     Ok(grandparent_id.unwrap_or(id))
 }
 
-async fn set_resolved(state: &AppState, kind: ReviewKind, comment_id: &str, resolved: bool) -> Result<(), ApiError> {
-    sqlx::query(sql_owned(format!("UPDATE {} SET resolved = $1 WHERE id = $2", kind.comments_table())))
-        .bind(if resolved { 1i64 } else { 0i64 })
-        .bind(comment_id)
-        .execute(&state.db)
-        .await
-        .map_err(internal_error)?;
+async fn set_resolved(
+    state: &AppState,
+    kind: ReviewKind,
+    comment_id: &str,
+    resolved: bool,
+) -> Result<(), ApiError> {
+    sqlx::query(sql_owned(format!(
+        "UPDATE {} SET resolved = $1 WHERE id = $2",
+        kind.comments_table()
+    )))
+    .bind(if resolved { 1i64 } else { 0i64 })
+    .bind(comment_id)
+    .execute(&state.db)
+    .await
+    .map_err(internal_error)?;
     Ok(())
 }
 
-pub async fn document_comments(state: &AppState, document_id: &str) -> Result<Vec<CommentView>, sqlx::Error> {
+pub async fn document_comments(
+    state: &AppState,
+    document_id: &str,
+) -> Result<Vec<CommentView>, sqlx::Error> {
     let kind = ReviewKind::Document;
-    let rows = sqlx::query_as::<_, CommentRow>(sql_owned(format!("{} WHERE document_id = $1 ORDER BY created_at ASC", select_comments(kind))))
-        .bind(document_id)
-        .fetch_all(&state.db)
-        .await?;
+    let rows = sqlx::query_as::<_, CommentRow>(sql_owned(format!(
+        "{} WHERE document_id = $1 ORDER BY created_at ASC",
+        select_comments(kind)
+    )))
+    .bind(document_id)
+    .fetch_all(&state.db)
+    .await?;
     Ok(to_views(state, kind, rows).await)
 }
 
-pub async fn project_comments(state: &AppState, project_id: &str) -> Result<Vec<CommentView>, sqlx::Error> {
+pub async fn project_comments(
+    state: &AppState,
+    project_id: &str,
+) -> Result<Vec<CommentView>, sqlx::Error> {
     let kind = ReviewKind::ProjectFile;
     let statement = format!(
         "{} WHERE file_id IN (SELECT id FROM project_files WHERE project_id = $1) ORDER BY created_at ASC",
@@ -162,8 +229,17 @@ pub async fn project_comments(state: &AppState, project_id: &str) -> Result<Vec<
     Ok(to_views(state, kind, rows).await)
 }
 
-pub async fn create_comment(state: &AppState, target: ReviewTarget, user_id: &str, payload: CreateCommentRequest) -> Result<CommentView, ApiError> {
-    if !review_access(state, &target, user_id).await?.role.can_comment() {
+pub async fn create_comment(
+    state: &AppState,
+    target: ReviewTarget,
+    user_id: &str,
+    payload: CreateCommentRequest,
+) -> Result<CommentView, ApiError> {
+    if !review_access(state, &target, user_id)
+        .await?
+        .role
+        .can_comment()
+    {
         return Err(access::forbidden());
     }
 
@@ -174,7 +250,10 @@ pub async fn create_comment(state: &AppState, target: ReviewTarget, user_id: &st
         None => None,
     };
     let is_reply = parent_id.is_some();
-    let quoted_text = payload.quoted_text.filter(|_| !is_reply).map(|quote| quote.chars().take(MAX_QUOTE_LENGTH).collect::<String>());
+    let quoted_text = payload
+        .quoted_text
+        .filter(|_| !is_reply)
+        .map(|quote| quote.chars().take(MAX_QUOTE_LENGTH).collect::<String>());
 
     let comment_id = Uuid::new_v4().to_string();
     let statement = format!(
@@ -192,7 +271,11 @@ pub async fn create_comment(state: &AppState, target: ReviewTarget, user_id: &st
         .bind(payload.anchor_start.filter(|_| !is_reply))
         .bind(payload.anchor_end.filter(|_| !is_reply))
         .bind(quoted_text)
-        .bind(chrono::Utc::now().format("%Y-%m-%d %H:%M:%S%.3f").to_string())
+        .bind(
+            chrono::Utc::now()
+                .format("%Y-%m-%d %H:%M:%S%.3f")
+                .to_string(),
+        )
         .execute(&state.db)
         .await
         .map_err(internal_error)?;
@@ -206,22 +289,34 @@ pub async fn create_comment(state: &AppState, target: ReviewTarget, user_id: &st
     Ok(created)
 }
 
-pub async fn change_comment(state: &AppState, kind: ReviewKind, comment_id: &str, user_id: &str, payload: UpdateCommentRequest) -> Result<CommentView, ApiError> {
+pub async fn change_comment(
+    state: &AppState,
+    kind: ReviewKind,
+    comment_id: &str,
+    user_id: &str,
+    payload: UpdateCommentRequest,
+) -> Result<CommentView, ApiError> {
     let comment = load_comment(state, kind, comment_id).await?;
     let role = review_access(state, &comment.target, user_id).await?.role;
     let is_author = comment.user_id == user_id;
 
     if let Some(content) = payload.content {
         if !is_author {
-            return Err((StatusCode::FORBIDDEN, "Only the author can edit a comment".to_string()));
+            return Err((
+                StatusCode::FORBIDDEN,
+                "Only the author can edit a comment".to_string(),
+            ));
         }
-        sqlx::query(sql_owned(format!("UPDATE {} SET content = $1, updated_at = $2 WHERE id = $3", kind.comments_table())))
-            .bind(clean_content(&content)?)
-            .bind(timestamp_now())
-            .bind(comment_id)
-            .execute(&state.db)
-            .await
-            .map_err(internal_error)?;
+        sqlx::query(sql_owned(format!(
+            "UPDATE {} SET content = $1, updated_at = $2 WHERE id = $3",
+            kind.comments_table()
+        )))
+        .bind(clean_content(&content)?)
+        .bind(timestamp_now())
+        .bind(comment_id)
+        .execute(&state.db)
+        .await
+        .map_err(internal_error)?;
     }
 
     if let Some(resolved) = payload.resolved {
@@ -229,7 +324,10 @@ pub async fn change_comment(state: &AppState, kind: ReviewKind, comment_id: &str
             return Err(access::forbidden());
         }
         if comment.parent_id.is_some() {
-            return Err((StatusCode::BAD_REQUEST, "Resolve the whole thread instead of a reply".to_string()));
+            return Err((
+                StatusCode::BAD_REQUEST,
+                "Resolve the whole thread instead of a reply".to_string(),
+            ));
         }
         set_resolved(state, kind, comment_id, resolved).await?;
     }
@@ -241,43 +339,77 @@ pub async fn change_comment(state: &AppState, kind: ReviewKind, comment_id: &str
     load_comment(state, kind, comment_id).await
 }
 
-async fn assign(state: &AppState, comment: &CommentView, role: AccessRole, assignee: &str, user_id: &str) -> Result<(), ApiError> {
+async fn assign(
+    state: &AppState,
+    comment: &CommentView,
+    role: AccessRole,
+    assignee: &str,
+    user_id: &str,
+) -> Result<(), ApiError> {
     if !role.can_comment() {
         return Err(access::forbidden());
     }
     if comment.parent_id.is_some() {
-        return Err((StatusCode::BAD_REQUEST, "Assign the whole thread instead of a reply".to_string()));
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "Assign the whole thread instead of a reply".to_string(),
+        ));
     }
     let assignee = assignee.trim();
-    if !assignee.is_empty() && review_access(state, &comment.target, assignee).await.is_err() {
-        return Err((StatusCode::BAD_REQUEST, "That person cannot open this item".to_string()));
+    if !assignee.is_empty()
+        && review_access(state, &comment.target, assignee)
+            .await
+            .is_err()
+    {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "That person cannot open this item".to_string(),
+        ));
     }
     let kind = comment.target.kind();
-    sqlx::query(sql_owned(format!("UPDATE {} SET assigned_to = $1 WHERE id = $2", kind.comments_table())))
-        .bind(if assignee.is_empty() { None } else { Some(assignee) })
-        .bind(&comment.id)
-        .execute(&state.db)
-        .await
-        .map_err(internal_error)?;
+    sqlx::query(sql_owned(format!(
+        "UPDATE {} SET assigned_to = $1 WHERE id = $2",
+        kind.comments_table()
+    )))
+    .bind(if assignee.is_empty() {
+        None
+    } else {
+        Some(assignee)
+    })
+    .bind(&comment.id)
+    .execute(&state.db)
+    .await
+    .map_err(internal_error)?;
     if !assignee.is_empty() && comment.assigned_to.as_deref() != Some(assignee) {
         crate::notifications::comments::comment_assigned(state, comment, assignee, user_id);
     }
     Ok(())
 }
 
-pub async fn remove_comment(state: &AppState, kind: ReviewKind, comment_id: &str, user_id: &str) -> Result<StatusCode, ApiError> {
+pub async fn remove_comment(
+    state: &AppState,
+    kind: ReviewKind,
+    comment_id: &str,
+    user_id: &str,
+) -> Result<StatusCode, ApiError> {
     let comment = load_comment(state, kind, comment_id).await?;
     let role = review_access(state, &comment.target, user_id).await?.role;
     if comment.user_id != user_id && role != AccessRole::Owner {
-        return Err((StatusCode::FORBIDDEN, "Only the author or the owner can delete a comment".to_string()));
+        return Err((
+            StatusCode::FORBIDDEN,
+            "Only the author or the owner can delete a comment".to_string(),
+        ));
     }
 
-    sqlx::query(sql_owned(format!("DELETE FROM {} WHERE id = $1 OR parent_id = $2", kind.comments_table())))
-        .bind(comment_id)
-        .bind(comment_id)
-        .execute(&state.db)
-        .await
-        .map_err(internal_error)?;
+    sqlx::query(sql_owned(format!(
+        "DELETE FROM {} WHERE id = $1 OR parent_id = $2",
+        kind.comments_table()
+    )))
+    .bind(comment_id)
+    .bind(comment_id)
+    .execute(&state.db)
+    .await
+    .map_err(internal_error)?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -286,8 +418,19 @@ pub async fn get_comments(
     Path(document_id): Path<String>,
     SignedInUser(user_id): SignedInUser,
 ) -> Result<Json<Vec<CommentView>>, ApiError> {
-    review_access(&state, &ReviewTarget::Document { document_id: document_id.clone() }, &user_id).await?;
-    Ok(Json(document_comments(&state, &document_id).await.map_err(internal_error)?))
+    review_access(
+        &state,
+        &ReviewTarget::Document {
+            document_id: document_id.clone(),
+        },
+        &user_id,
+    )
+    .await?;
+    Ok(Json(
+        document_comments(&state, &document_id)
+            .await
+            .map_err(internal_error)?,
+    ))
 }
 
 pub async fn add_comment(
@@ -297,7 +440,9 @@ pub async fn add_comment(
     Json(payload): Json<CreateCommentRequest>,
 ) -> Result<Json<CommentView>, ApiError> {
     let target = ReviewTarget::Document { document_id };
-    Ok(Json(create_comment(&state, target, &user_id, payload).await?))
+    Ok(Json(
+        create_comment(&state, target, &user_id, payload).await?,
+    ))
 }
 
 pub async fn update_comment(
@@ -306,7 +451,9 @@ pub async fn update_comment(
     SignedInUser(user_id): SignedInUser,
     Json(payload): Json<UpdateCommentRequest>,
 ) -> Result<Json<CommentView>, ApiError> {
-    Ok(Json(change_comment(&state, ReviewKind::Document, &comment_id, &user_id, payload).await?))
+    Ok(Json(
+        change_comment(&state, ReviewKind::Document, &comment_id, &user_id, payload).await?,
+    ))
 }
 
 pub async fn delete_comment(

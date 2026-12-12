@@ -1,20 +1,34 @@
+use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
-use axum::Json;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use super::format::{render_library, BibliographyFormat};
-use super::targets::{clean_file_name, editable_target, write_text, Target};
+use super::format::{BibliographyFormat, render_library};
+use super::targets::{Target, clean_file_name, editable_target, write_text};
 use super::zotero::account::require_credentials;
-use super::{internal_error, zotero, ApiError};
+use super::{ApiError, internal_error, zotero};
+use crate::AppState;
 use crate::accounts::signed_in::SignedInUser;
 use crate::db::{sql, timestamp_now};
-use crate::AppState;
 
 const MAX_LABEL_LENGTH: usize = 200;
 
-type SyncRow = (String, Option<String>, Option<String>, String, String, String, Option<String>, Option<String>, String, i64, Option<String>, Option<String>, String);
+type SyncRow = (
+    String,
+    Option<String>,
+    Option<String>,
+    String,
+    String,
+    String,
+    Option<String>,
+    Option<String>,
+    String,
+    i64,
+    Option<String>,
+    Option<String>,
+    String,
+);
 
 pub const ZOTERO_SOURCE: &str = "zotero";
 pub const LIBRARY_SOURCE: &str = "library";
@@ -66,7 +80,21 @@ struct SyncRecord {
 }
 
 fn record_from_row(row: SyncRow, viewer_id: &str) -> SyncRecord {
-    let (id, document_id, project_id, created_by, library_id, library_name, collection_key, collection_name, file_name, item_count, last_synced_at, username, source) = row;
+    let (
+        id,
+        document_id,
+        project_id,
+        created_by,
+        library_id,
+        library_name,
+        collection_key,
+        collection_name,
+        file_name,
+        item_count,
+        last_synced_at,
+        username,
+        source,
+    ) = row;
     let (kind, item_id) = match (document_id, project_id) {
         (Some(document_id), _) => ("document", document_id),
         (None, project_id) => ("project", project_id.unwrap_or_default()),
@@ -98,7 +126,11 @@ fn label(value: &str) -> String {
     value.trim().chars().take(MAX_LABEL_LENGTH).collect()
 }
 
-async fn load_record(state: &AppState, sync_id: &str, viewer_id: &str) -> Result<SyncRecord, ApiError> {
+async fn load_record(
+    state: &AppState,
+    sync_id: &str,
+    viewer_id: &str,
+) -> Result<SyncRecord, ApiError> {
     sqlx::query_as::<_, SyncRow>(sql(sync_query!("WHERE s.id = $1")))
         .bind(sync_id)
         .fetch_optional(&state.db)
@@ -109,46 +141,87 @@ async fn load_record(state: &AppState, sync_id: &str, viewer_id: &str) -> Result
 }
 
 fn generated_notice(format: BibliographyFormat, source: &str) -> String {
-    let origin = if source == LIBRARY_SOURCE { "a Typserif reference library" } else { "Zotero" };
+    let origin = if source == LIBRARY_SOURCE {
+        "a Typserif reference library"
+    } else {
+        "Zotero"
+    };
     let marker = match format {
         BibliographyFormat::Bibtex => "%",
         BibliographyFormat::Hayagriva => "#",
     };
-    format!("{marker} Synced from {origin} by Typserif. Changes made here are replaced on the next sync.\n\n")
+    format!(
+        "{marker} Synced from {origin} by Typserif. Changes made here are replaced on the next sync.\n\n"
+    )
 }
 
-async fn library_items(state: &AppState, record: &SyncRecord) -> Result<Vec<serde_json::Value>, ApiError> {
+async fn library_items(
+    state: &AppState,
+    record: &SyncRecord,
+) -> Result<Vec<serde_json::Value>, ApiError> {
     if !super::library::access::can_read(state, &record.created_by, &record.library_id).await {
-        return Err((StatusCode::FORBIDDEN, "The person who set up this sync can no longer open that reference library".to_string()));
+        return Err((
+            StatusCode::FORBIDDEN,
+            "The person who set up this sync can no longer open that reference library".to_string(),
+        ));
     }
-    super::library::store::items_for_render(state, &record.library_id, record.collection_key.as_deref()).await
+    super::library::store::items_for_render(
+        state,
+        &record.library_id,
+        record.collection_key.as_deref(),
+    )
+    .await
 }
 
-async fn zotero_items(state: &AppState, record: &SyncRecord, acting_user_id: &str) -> Result<Vec<serde_json::Value>, ApiError> {
-    let account = require_credentials(state, &record.created_by).await.map_err(|(status, message)| match status {
-        StatusCode::PRECONDITION_FAILED if record.created_by != acting_user_id => {
-            (status, "The person who set up this sync has disconnected Zotero".to_string())
-        }
-        _ => (status, message),
-    })?;
-    Ok(zotero::items(&record.library_id, record.collection_key.as_deref(), &account.api_key).await?.items)
+async fn zotero_items(
+    state: &AppState,
+    record: &SyncRecord,
+    acting_user_id: &str,
+) -> Result<Vec<serde_json::Value>, ApiError> {
+    let account = require_credentials(state, &record.created_by)
+        .await
+        .map_err(|(status, message)| match status {
+            StatusCode::PRECONDITION_FAILED if record.created_by != acting_user_id => (
+                status,
+                "The person who set up this sync has disconnected Zotero".to_string(),
+            ),
+            _ => (status, message),
+        })?;
+    Ok(zotero::items(
+        &record.library_id,
+        record.collection_key.as_deref(),
+        &account.api_key,
+    )
+    .await?
+    .items)
 }
 
-async fn run(state: &AppState, record: &mut SyncRecord, target: &Target, acting_user_id: &str) -> Result<(), ApiError> {
+async fn run(
+    state: &AppState,
+    record: &mut SyncRecord,
+    target: &Target,
+    acting_user_id: &str,
+) -> Result<(), ApiError> {
     let format = BibliographyFormat::for_file(&record.file_name)?;
-    let items = if record.source == LIBRARY_SOURCE { library_items(state, record).await? } else { zotero_items(state, record, acting_user_id).await? };
+    let items = if record.source == LIBRARY_SOURCE {
+        library_items(state, record).await?
+    } else {
+        zotero_items(state, record, acting_user_id).await?
+    };
     let (body, count) = render_library(format, &items);
     let text = format!("{}{body}", generated_notice(format, &record.source));
     write_text(state, target, &record.file_name, &text, acting_user_id).await?;
 
     let synced_at = timestamp_now();
-    sqlx::query(sql("UPDATE citation_syncs SET item_count = $1, last_synced_at = $2 WHERE id = $3"))
-        .bind(count as i64)
-        .bind(&synced_at)
-        .bind(&record.id)
-        .execute(&state.db)
-        .await
-        .map_err(internal_error)?;
+    sqlx::query(sql(
+        "UPDATE citation_syncs SET item_count = $1, last_synced_at = $2 WHERE id = $3",
+    ))
+    .bind(count as i64)
+    .bind(&synced_at)
+    .bind(&record.id)
+    .execute(&state.db)
+    .await
+    .map_err(internal_error)?;
     record.view.item_count = count as i64;
     record.view.last_synced_at = Some(synced_at);
     Ok(())
@@ -161,15 +234,23 @@ pub async fn list_syncs(
 ) -> Result<Json<Vec<SyncView>>, ApiError> {
     let target = editable_target(&state, &kind, &item_id, &Some(user_id.clone())).await?;
     let query = match target {
-        Target::Document(_) => sql(sync_query!("WHERE s.document_id = $1 ORDER BY s.created_at ASC")),
-        Target::Project(_) => sql(sync_query!("WHERE s.project_id = $1 ORDER BY s.created_at ASC")),
+        Target::Document(_) => sql(sync_query!(
+            "WHERE s.document_id = $1 ORDER BY s.created_at ASC"
+        )),
+        Target::Project(_) => sql(sync_query!(
+            "WHERE s.project_id = $1 ORDER BY s.created_at ASC"
+        )),
     };
     let rows = sqlx::query_as::<_, SyncRow>(query)
         .bind(target.id())
         .fetch_all(&state.db)
         .await
         .map_err(internal_error)?;
-    Ok(Json(rows.into_iter().map(|row| record_from_row(row, &user_id).view).collect()))
+    Ok(Json(
+        rows.into_iter()
+            .map(|row| record_from_row(row, &user_id).view)
+            .collect(),
+    ))
 }
 
 pub async fn create_sync(
@@ -180,7 +261,11 @@ pub async fn create_sync(
 ) -> Result<Json<SyncView>, ApiError> {
     let target = editable_target(&state, &kind, &item_id, &Some(user_id.clone())).await?;
     let file_name = clean_file_name(&target, &payload.file_name)?;
-    let source = if payload.source.as_deref() == Some(LIBRARY_SOURCE) { LIBRARY_SOURCE } else { ZOTERO_SOURCE };
+    let source = if payload.source.as_deref() == Some(LIBRARY_SOURCE) {
+        LIBRARY_SOURCE
+    } else {
+        ZOTERO_SOURCE
+    };
     let collection_key = payload.collection_key.filter(|key| !key.trim().is_empty());
     let library_id = if source == LIBRARY_SOURCE {
         let access = super::library::access::resolve(&state, &user_id, &payload.library_id).await?;
@@ -222,22 +307,38 @@ pub async fn create_sync(
 
     let mut record = load_record(&state, &sync_id, &user_id).await?;
     if let Err(error) = run(&state, &mut record, &target, &user_id).await {
-        let _ = sqlx::query(sql("DELETE FROM citation_syncs WHERE id = $1")).bind(&sync_id).execute(&state.db).await;
+        let _ = sqlx::query(sql("DELETE FROM citation_syncs WHERE id = $1"))
+            .bind(&sync_id)
+            .execute(&state.db)
+            .await;
         return Err(error);
     }
     Ok(Json(record.view))
 }
 
 pub async fn refresh_library_syncs(state: &AppState, account_id: &str) {
-    let syncs = sqlx::query_as::<_, (String, String)>(sql("SELECT id, created_by FROM citation_syncs WHERE source = $1 AND library_id = $2"))
-        .bind(LIBRARY_SOURCE)
-        .bind(account_id)
-        .fetch_all(&state.db)
-        .await
-        .unwrap_or_default();
+    let syncs = sqlx::query_as::<_, (String, String)>(sql(
+        "SELECT id, created_by FROM citation_syncs WHERE source = $1 AND library_id = $2",
+    ))
+    .bind(LIBRARY_SOURCE)
+    .bind(account_id)
+    .fetch_all(&state.db)
+    .await
+    .unwrap_or_default();
     for (sync_id, created_by) in syncs {
-        let Ok(mut record) = load_record(state, &sync_id, &created_by).await else { continue };
-        let Ok(target) = editable_target(state, record.kind, &record.item_id, &Some(created_by.clone())).await else { continue };
+        let Ok(mut record) = load_record(state, &sync_id, &created_by).await else {
+            continue;
+        };
+        let Ok(target) = editable_target(
+            state,
+            record.kind,
+            &record.item_id,
+            &Some(created_by.clone()),
+        )
+        .await
+        else {
+            continue;
+        };
         if let Err((_, message)) = run(state, &mut record, &target, &created_by).await {
             tracing::warn!("Could not refresh reference library sync {sync_id}: {message}");
         }
@@ -250,7 +351,8 @@ pub async fn run_sync(
     SignedInUser(user_id): SignedInUser,
 ) -> Result<Json<SyncView>, ApiError> {
     let mut record = load_record(&state, &sync_id, &user_id).await?;
-    let target = editable_target(&state, record.kind, &record.item_id, &Some(user_id.clone())).await?;
+    let target =
+        editable_target(&state, record.kind, &record.item_id, &Some(user_id.clone())).await?;
     run(&state, &mut record, &target, &user_id).await?;
     Ok(Json(record.view))
 }

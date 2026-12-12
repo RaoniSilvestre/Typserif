@@ -1,12 +1,12 @@
+use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
-use axum::Json;
 use axum_extra::extract::cookie::SignedCookieJar;
 use serde::{Deserialize, Serialize};
 
+use crate::AppState;
 use crate::admin::users::require_admin;
 use crate::db::sql;
-use crate::AppState;
 
 const MAX_VERSIONS_KEY: &str = "storage.max_versions_per_document";
 const HIGHEST_ALLOWED_LIMIT: i64 = 100_000;
@@ -36,7 +36,11 @@ pub async fn max_versions(state: &AppState) -> i64 {
         .unwrap_or(0)
 }
 
-pub async fn prune_document(state: &AppState, document_id: &str, limit: i64) -> Result<u64, sqlx::Error> {
+pub async fn prune_document(
+    state: &AppState,
+    document_id: &str,
+    limit: i64,
+) -> Result<u64, sqlx::Error> {
     if limit <= 0 {
         return Ok(0);
     }
@@ -81,9 +85,15 @@ async fn prune_all_documents(state: &AppState, limit: i64) -> Result<u64, sqlx::
     Ok(removed)
 }
 
-pub async fn get_version_limit(State(state): State<AppState>, jar: SignedCookieJar) -> Result<Json<VersionLimitResponse>, ApiError> {
+pub async fn get_version_limit(
+    State(state): State<AppState>,
+    jar: SignedCookieJar,
+) -> Result<Json<VersionLimitResponse>, ApiError> {
     require_admin(&state, &jar).await?;
-    Ok(Json(VersionLimitResponse { max_versions: max_versions(&state).await, removed_versions: 0 }))
+    Ok(Json(VersionLimitResponse {
+        max_versions: max_versions(&state).await,
+        removed_versions: 0,
+    }))
 }
 
 pub async fn update_version_limit(
@@ -94,15 +104,31 @@ pub async fn update_version_limit(
 ) -> Result<Json<VersionLimitResponse>, ApiError> {
     let admin_id = require_admin(&state, &jar).await?;
     if !(0..=HIGHEST_ALLOWED_LIMIT).contains(&payload.max_versions) {
-        return Err((StatusCode::BAD_REQUEST, format!("The limit must be between 0 and {HIGHEST_ALLOWED_LIMIT}")));
+        return Err((
+            StatusCode::BAD_REQUEST,
+            format!("The limit must be between 0 and {HIGHEST_ALLOWED_LIMIT}"),
+        ));
     }
 
     let value = payload.max_versions.to_string();
     crate::admin::site_settings::save_settings(&state, &[(MAX_VERSIONS_KEY, value.clone())])
         .await
         .map_err(internal_error)?;
-    crate::admin::audit::record(&state, &admin_id, &client, "settings.storage_max_versions", "", &value).await;
+    crate::admin::audit::record(
+        &state,
+        &admin_id,
+        &client,
+        "settings.storage_max_versions",
+        "",
+        &value,
+    )
+    .await;
 
-    let removed_versions = prune_all_documents(&state, payload.max_versions).await.map_err(internal_error)?;
-    Ok(Json(VersionLimitResponse { max_versions: payload.max_versions, removed_versions }))
+    let removed_versions = prune_all_documents(&state, payload.max_versions)
+        .await
+        .map_err(internal_error)?;
+    Ok(Json(VersionLimitResponse {
+        max_versions: payload.max_versions,
+        removed_versions,
+    }))
 }

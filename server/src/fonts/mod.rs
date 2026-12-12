@@ -45,12 +45,18 @@ pub fn internal_error(error: impl std::fmt::Display) -> ApiError {
 
 pub fn is_font_name(name: &str) -> bool {
     let lower = name.to_lowercase();
-    FONT_EXTENSIONS.iter().any(|extension| lower.ends_with(extension))
+    FONT_EXTENSIONS
+        .iter()
+        .any(|extension| lower.ends_with(extension))
 }
 
 pub fn extension_of(name: &str) -> &'static str {
     let lower = name.to_lowercase();
-    FONT_EXTENSIONS.iter().find(|extension| lower.ends_with(*extension)).copied().unwrap_or(".ttf")
+    FONT_EXTENSIONS
+        .iter()
+        .find(|extension| lower.ends_with(*extension))
+        .copied()
+        .unwrap_or(".ttf")
 }
 
 pub async fn available_families(state: &AppState, owner_id: &str) -> Vec<String> {
@@ -61,7 +67,11 @@ pub async fn available_families(state: &AppState, owner_id: &str) -> Vec<String>
     families.into_iter().collect()
 }
 
-pub async fn add_library_fonts(state: &AppState, owner_id: &str, files: &mut HashMap<String, Vec<u8>>) {
+pub async fn add_library_fonts(
+    state: &AppState,
+    owner_id: &str,
+    files: &mut HashMap<String, Vec<u8>>,
+) {
     let mut fonts = Vec::new();
     for scope in [FontScope::Server, FontScope::Account(owner_id.to_string())] {
         fonts.extend(cache::library_fonts(state, &scope).await.iter().cloned());

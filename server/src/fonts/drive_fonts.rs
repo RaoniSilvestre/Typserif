@@ -1,8 +1,8 @@
 use super::intake::read_font;
-use super::{library, FontScope};
+use super::{FontScope, library};
+use crate::AppState;
 use crate::admin::site_settings::{load_settings, save_settings};
 use crate::db::sql;
-use crate::AppState;
 
 const MOVED_KEY: &str = "fonts.drive_fonts_moved";
 
@@ -27,10 +27,16 @@ async fn move_one(state: &AppState, row: DriveFontRow) -> bool {
         return false;
     };
     let scope = FontScope::Account(owner_id.clone());
-    if library::store_fonts(state, &scope, &owner_id, "upload", vec![font]).await.is_err() {
+    if library::store_fonts(state, &scope, &owner_id, "upload", vec![font])
+        .await
+        .is_err()
+    {
         return false;
     }
-    let removed = sqlx::query(sql("DELETE FROM files WHERE id = $1")).bind(&file_id).execute(&state.db).await;
+    let removed = sqlx::query(sql("DELETE FROM files WHERE id = $1"))
+        .bind(&file_id)
+        .execute(&state.db)
+        .await;
     if removed.is_ok() {
         crate::file_storage::cleanup::remove_unused(state, storage_key.into_iter().collect());
     }
@@ -51,7 +57,9 @@ pub async fn move_to_libraries(state: &AppState) {
         }
     }
     if moved < total {
-        tracing::warn!("Moved {moved} of {total} drive font files into font libraries. The rest are not valid fonts or could not be read, and stay in the drive.");
+        tracing::warn!(
+            "Moved {moved} of {total} drive font files into font libraries. The rest are not valid fonts or could not be read, and stay in the drive."
+        );
     } else if total > 0 {
         tracing::info!("Moved {moved} drive font files into font libraries");
     }

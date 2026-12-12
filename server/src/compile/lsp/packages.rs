@@ -3,10 +3,10 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
-use crate::compile::lsp::{is_safe_name, write_files};
-use crate::compile::lsp::documents::OpenDocuments;
-use crate::packages::imports::{imported_packages, load_packages, PackageFiles, PackageImport};
 use crate::AppState;
+use crate::compile::lsp::documents::OpenDocuments;
+use crate::compile::lsp::{is_safe_name, write_files};
+use crate::packages::imports::{PackageFiles, PackageImport, imported_packages, load_packages};
 
 const MAX_LOOKUPS: usize = 200;
 
@@ -20,7 +20,10 @@ pub struct LspPackages {
 
 fn is_full_version(version: &str) -> bool {
     let parts: Vec<&str> = version.split('.').collect();
-    parts.len() == 3 && parts.iter().all(|part| !part.is_empty() && part.chars().all(|character| character.is_ascii_digit()))
+    parts.len() == 3
+        && parts.iter().all(|part| {
+            !part.is_empty() && part.chars().all(|character| character.is_ascii_digit())
+        })
 }
 
 pub fn write_packages(package_path: &Path, packages: PackageFiles) {
@@ -29,21 +32,38 @@ pub fn write_packages(package_path: &Path, packages: PackageFiles) {
             continue;
         };
         let folders = [&package.namespace, &package.name, &package.version];
-        if folders.iter().any(|folder| !is_safe_name(folder) || folder.contains('/')) {
+        if folders
+            .iter()
+            .any(|folder| !is_safe_name(folder) || folder.contains('/'))
+        {
             continue;
         }
-        write_files(&package_path.join(&package.namespace).join(&package.name).join(&package.version), package_files);
+        write_files(
+            &package_path
+                .join(&package.namespace)
+                .join(&package.name)
+                .join(&package.version),
+            package_files,
+        );
     }
 }
 
 impl LspPackages {
-    pub fn new(state: AppState, account_id: String, package_path: PathBuf, loaded_keys: Vec<String>) -> Self {
+    pub fn new(
+        state: AppState,
+        account_id: String,
+        package_path: PathBuf,
+        loaded_keys: Vec<String>,
+    ) -> Self {
         Self {
             state,
             account_id,
             package_path,
             documents: OpenDocuments::default(),
-            looked_up: loaded_keys.iter().filter_map(|key| PackageImport::from_key(key)).collect(),
+            looked_up: loaded_keys
+                .iter()
+                .filter_map(|key| PackageImport::from_key(key))
+                .collect(),
         }
     }
 
@@ -64,8 +84,17 @@ impl LspPackages {
         }
 
         self.looked_up.extend(new_imports.iter().cloned());
-        let packages = load_packages(&self.state, &self.account_id, new_imports.into_iter().collect()).await;
-        self.looked_up.extend(packages.keys().filter_map(|key| PackageImport::from_key(key)));
+        let packages = load_packages(
+            &self.state,
+            &self.account_id,
+            new_imports.into_iter().collect(),
+        )
+        .await;
+        self.looked_up.extend(
+            packages
+                .keys()
+                .filter_map(|key| PackageImport::from_key(key)),
+        );
         write_packages(&self.package_path, packages);
     }
 }

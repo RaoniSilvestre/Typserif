@@ -1,14 +1,14 @@
 use std::sync::OnceLock;
 use std::time::Duration;
 
+use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
-use axum::Json;
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
-use crate::accounts::signed_in::SignedInUser;
 use crate::AppState;
+use crate::accounts::signed_in::SignedInUser;
 
 type ApiError = (StatusCode, String);
 
@@ -57,14 +57,22 @@ pub struct GrammarStatus {
 }
 
 pub async fn status() -> Json<GrammarStatus> {
-    Json(GrammarStatus { available: server_url().is_some() })
+    Json(GrammarStatus {
+        available: server_url().is_some(),
+    })
 }
 
 fn clean_language(language: &str) -> String {
     let valid = !language.is_empty()
         && language.len() <= LANGUAGE_PATTERN_MAX
-        && language.chars().all(|character| character.is_ascii_alphanumeric() || character == '-');
-    if valid { language.to_string() } else { "auto".to_string() }
+        && language
+            .chars()
+            .all(|character| character.is_ascii_alphanumeric() || character == '-');
+    if valid {
+        language.to_string()
+    } else {
+        "auto".to_string()
+    }
 }
 
 fn annotation(segments: &[Segment]) -> Result<Value, ApiError> {
@@ -74,13 +82,21 @@ fn annotation(segments: &[Segment]) -> Result<Value, ApiError> {
         let (key, value) = match (&segment.text, &segment.markup) {
             (Some(text), None) => ("text", text),
             (None, Some(markup)) => ("markup", markup),
-            _ => return Err((StatusCode::BAD_REQUEST, "Each part needs either text or markup".to_string())),
+            _ => {
+                return Err((
+                    StatusCode::BAD_REQUEST,
+                    "Each part needs either text or markup".to_string(),
+                ));
+            }
         };
         characters += value.chars().count();
         parts.push(json!({ key: value }));
     }
     if characters > MAX_TEXT_CHARACTERS {
-        return Err((StatusCode::PAYLOAD_TOO_LARGE, format!("Grammar checking handles up to {MAX_TEXT_CHARACTERS} characters at a time")));
+        return Err((
+            StatusCode::PAYLOAD_TOO_LARGE,
+            format!("Grammar checking handles up to {MAX_TEXT_CHARACTERS} characters at a time"),
+        ));
     }
     Ok(json!({ "annotation": parts }))
 }
@@ -90,31 +106,69 @@ fn read_match(entry: &Value) -> Option<GrammarMatch> {
         offset: entry.get("offset")?.as_u64()? as usize,
         length: entry.get("length")?.as_u64()? as usize,
         message: entry.get("message")?.as_str()?.to_string(),
-        short_message: entry.get("shortMessage").and_then(Value::as_str).unwrap_or_default().to_string(),
+        short_message: entry
+            .get("shortMessage")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string(),
         replacements: entry
             .get("replacements")
             .and_then(Value::as_array)
-            .map(|items| items.iter().filter_map(|item| item.get("value")?.as_str().map(str::to_string)).take(MAX_REPLACEMENTS).collect())
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(|item| item.get("value")?.as_str().map(str::to_string))
+                    .take(MAX_REPLACEMENTS)
+                    .collect()
+            })
             .unwrap_or_default(),
-        rule_id: entry.pointer("/rule/id").and_then(Value::as_str).unwrap_or_default().to_string(),
-        category: entry.pointer("/rule/category/name").and_then(Value::as_str).unwrap_or_default().to_string(),
+        rule_id: entry
+            .pointer("/rule/id")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string(),
+        category: entry
+            .pointer("/rule/category/name")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string(),
     })
 }
 
-fn ask_languagetool(url: String, data: String, language: String) -> Result<Vec<GrammarMatch>, String> {
-    let agent = ureq::AgentBuilder::new().timeout(REQUEST_TIMEOUT).user_agent("Typserif").build();
+fn ask_languagetool(
+    url: String,
+    data: String,
+    language: String,
+) -> Result<Vec<GrammarMatch>, String> {
+    let agent = ureq::AgentBuilder::new()
+        .timeout(REQUEST_TIMEOUT)
+        .user_agent("Typserif")
+        .build();
     let response = agent
         .post(&format!("{url}/v2/check"))
         .set("Accept", "application/json")
         .send_form(&[("data", data.as_str()), ("language", language.as_str())])
         .map_err(|error| error.to_string())?;
-    let body: Value = serde_json::from_str(&response.into_string().map_err(|error| error.to_string())?).map_err(|error| error.to_string())?;
-    Ok(body.get("matches").and_then(Value::as_array).map(|matches| matches.iter().filter_map(read_match).collect()).unwrap_or_default())
+    let body: Value =
+        serde_json::from_str(&response.into_string().map_err(|error| error.to_string())?)
+            .map_err(|error| error.to_string())?;
+    Ok(body
+        .get("matches")
+        .and_then(Value::as_array)
+        .map(|matches| matches.iter().filter_map(read_match).collect())
+        .unwrap_or_default())
 }
 
-pub async fn check(State(_state): State<AppState>, _user: SignedInUser, Json(request): Json<CheckRequest>) -> Result<Json<Vec<GrammarMatch>>, ApiError> {
+pub async fn check(
+    State(_state): State<AppState>,
+    _user: SignedInUser,
+    Json(request): Json<CheckRequest>,
+) -> Result<Json<Vec<GrammarMatch>>, ApiError> {
     let Some(url) = server_url() else {
-        return Err((StatusCode::NOT_FOUND, "Grammar checking is not set up on this server".to_string()));
+        return Err((
+            StatusCode::NOT_FOUND,
+            "Grammar checking is not set up on this server".to_string(),
+        ));
     };
     let data = annotation(&request.segments)?.to_string();
     let language = clean_language(&request.language);
@@ -124,7 +178,10 @@ pub async fn check(State(_state): State<AppState>, _user: SignedInUser, Json(req
         .map_err(crate::http::server_errors::hidden)?
         .map_err(|error| {
             tracing::warn!("LanguageTool check failed: {error}");
-            (StatusCode::BAD_GATEWAY, "The grammar checker is not reachable right now".to_string())
+            (
+                StatusCode::BAD_GATEWAY,
+                "The grammar checker is not reachable right now".to_string(),
+            )
         })?;
     Ok(Json(matches))
 }

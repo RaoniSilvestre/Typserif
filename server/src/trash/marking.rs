@@ -1,22 +1,35 @@
 use axum::http::StatusCode;
 use uuid::Uuid;
 
-use super::{internal_error, policy, purge, ApiError, TrashKind};
-use crate::db::{sql, timestamp_now};
-use crate::sharing::access::{revalidate_resource, Resource};
+use super::{ApiError, TrashKind, internal_error, policy, purge};
 use crate::AppState;
+use crate::db::{sql, timestamp_now};
+use crate::sharing::access::{Resource, revalidate_resource};
 
 struct LiveItem {
     name: String,
     folder_id: Option<String>,
 }
 
-async fn live_item(state: &AppState, kind: TrashKind, item_id: &str, owner_id: &str) -> Result<Option<LiveItem>, ApiError> {
+async fn live_item(
+    state: &AppState,
+    kind: TrashKind,
+    item_id: &str,
+    owner_id: &str,
+) -> Result<Option<LiveItem>, ApiError> {
     let query = match kind {
-        TrashKind::Document => sql("SELECT title, folder_id FROM documents WHERE id = $1 AND owner_id = $2 AND deleted_at IS NULL"),
-        TrashKind::Project => sql("SELECT name, folder_id FROM projects WHERE id = $1 AND owner_id = $2 AND deleted_at IS NULL"),
-        TrashKind::File => sql("SELECT name, folder_id FROM files WHERE id = $1 AND owner_id = $2 AND deleted_at IS NULL"),
-        TrashKind::Folder => sql("SELECT name, parent_id FROM folders WHERE id = $1 AND owner_id = $2 AND deleted_at IS NULL"),
+        TrashKind::Document => sql(
+            "SELECT title, folder_id FROM documents WHERE id = $1 AND owner_id = $2 AND deleted_at IS NULL",
+        ),
+        TrashKind::Project => sql(
+            "SELECT name, folder_id FROM projects WHERE id = $1 AND owner_id = $2 AND deleted_at IS NULL",
+        ),
+        TrashKind::File => sql(
+            "SELECT name, folder_id FROM files WHERE id = $1 AND owner_id = $2 AND deleted_at IS NULL",
+        ),
+        TrashKind::Folder => sql(
+            "SELECT name, parent_id FROM folders WHERE id = $1 AND owner_id = $2 AND deleted_at IS NULL",
+        ),
     };
     let row = sqlx::query_as::<_, (String, Option<String>)>(query)
         .bind(item_id)
@@ -41,20 +54,39 @@ async fn live_folder_tree(state: &AppState, folder_id: &str) -> Result<Vec<Strin
     Ok(rows.into_iter().map(|(id,)| id).collect())
 }
 
-async fn affected_resources(state: &AppState, kind: TrashKind, item_id: &str, owner_id: &str) -> Result<Vec<Resource>, ApiError> {
+async fn affected_resources(
+    state: &AppState,
+    kind: TrashKind,
+    item_id: &str,
+    owner_id: &str,
+) -> Result<Vec<Resource>, ApiError> {
     Ok(match kind {
         TrashKind::Document => vec![Resource::Document(item_id.to_string())],
         TrashKind::Project => vec![Resource::Project(item_id.to_string())],
         TrashKind::File => Vec::new(),
         TrashKind::Folder => {
-            let documents = crate::drive::folders::items_in_folder_tree(state, "documents", item_id, owner_id).await?;
-            let projects = crate::drive::folders::items_in_folder_tree(state, "projects", item_id, owner_id).await?;
-            documents.into_iter().map(Resource::Document).chain(projects.into_iter().map(Resource::Project)).collect()
+            let documents =
+                crate::drive::folders::items_in_folder_tree(state, "documents", item_id, owner_id)
+                    .await?;
+            let projects =
+                crate::drive::folders::items_in_folder_tree(state, "projects", item_id, owner_id)
+                    .await?;
+            documents
+                .into_iter()
+                .map(Resource::Document)
+                .chain(projects.into_iter().map(Resource::Project))
+                .collect()
         }
     })
 }
 
-async fn mark_rows(state: &AppState, kind: TrashKind, item_id: &str, trash_id: &str, deleted_at: &str) -> Result<(), ApiError> {
+async fn mark_rows(
+    state: &AppState,
+    kind: TrashKind,
+    item_id: &str,
+    trash_id: &str,
+    deleted_at: &str,
+) -> Result<(), ApiError> {
     let folder_ids = match kind {
         TrashKind::Folder => live_folder_tree(state, item_id).await?,
         _ => Vec::new(),
@@ -62,34 +94,67 @@ async fn mark_rows(state: &AppState, kind: TrashKind, item_id: &str, trash_id: &
     let mut transaction = state.db.begin().await.map_err(internal_error)?;
 
     let single_row = match kind {
-        TrashKind::Document => Some(sql("UPDATE documents SET deleted_at = $1, trash_id = $2 WHERE id = $3 AND deleted_at IS NULL")),
-        TrashKind::Project => Some(sql("UPDATE projects SET deleted_at = $1, trash_id = $2 WHERE id = $3 AND deleted_at IS NULL")),
-        TrashKind::File => Some(sql("UPDATE files SET deleted_at = $1, trash_id = $2 WHERE id = $3 AND deleted_at IS NULL")),
+        TrashKind::Document => Some(sql(
+            "UPDATE documents SET deleted_at = $1, trash_id = $2 WHERE id = $3 AND deleted_at IS NULL",
+        )),
+        TrashKind::Project => Some(sql(
+            "UPDATE projects SET deleted_at = $1, trash_id = $2 WHERE id = $3 AND deleted_at IS NULL",
+        )),
+        TrashKind::File => Some(sql(
+            "UPDATE files SET deleted_at = $1, trash_id = $2 WHERE id = $3 AND deleted_at IS NULL",
+        )),
         TrashKind::Folder => None,
     };
     if let Some(query) = single_row {
-        sqlx::query(query).bind(deleted_at).bind(trash_id).bind(item_id).execute(&mut *transaction).await.map_err(internal_error)?;
+        sqlx::query(query)
+            .bind(deleted_at)
+            .bind(trash_id)
+            .bind(item_id)
+            .execute(&mut *transaction)
+            .await
+            .map_err(internal_error)?;
     }
 
     let folder_queries = [
-        sql("UPDATE folders SET deleted_at = $1, trash_id = $2 WHERE id = $3 AND deleted_at IS NULL"),
-        sql("UPDATE documents SET deleted_at = $1, trash_id = $2 WHERE folder_id = $3 AND deleted_at IS NULL"),
-        sql("UPDATE projects SET deleted_at = $1, trash_id = $2 WHERE folder_id = $3 AND deleted_at IS NULL"),
-        sql("UPDATE files SET deleted_at = $1, trash_id = $2 WHERE folder_id = $3 AND deleted_at IS NULL"),
+        sql(
+            "UPDATE folders SET deleted_at = $1, trash_id = $2 WHERE id = $3 AND deleted_at IS NULL",
+        ),
+        sql(
+            "UPDATE documents SET deleted_at = $1, trash_id = $2 WHERE folder_id = $3 AND deleted_at IS NULL",
+        ),
+        sql(
+            "UPDATE projects SET deleted_at = $1, trash_id = $2 WHERE folder_id = $3 AND deleted_at IS NULL",
+        ),
+        sql(
+            "UPDATE files SET deleted_at = $1, trash_id = $2 WHERE folder_id = $3 AND deleted_at IS NULL",
+        ),
     ];
     for folder_id in &folder_ids {
         for query in folder_queries {
-            sqlx::query(query).bind(deleted_at).bind(trash_id).bind(folder_id).execute(&mut *transaction).await.map_err(internal_error)?;
+            sqlx::query(query)
+                .bind(deleted_at)
+                .bind(trash_id)
+                .bind(folder_id)
+                .execute(&mut *transaction)
+                .await
+                .map_err(internal_error)?;
         }
     }
 
     transaction.commit().await.map_err(internal_error)
 }
 
-pub async fn move_to_trash(state: &AppState, kind: TrashKind, item_id: &str, owner_id: &str, deleted_by: &str) -> Result<(), ApiError> {
-    let item = live_item(state, kind, item_id, owner_id)
-        .await?
-        .ok_or((StatusCode::NOT_FOUND, "Item not found or unauthorized".to_string()))?;
+pub async fn move_to_trash(
+    state: &AppState,
+    kind: TrashKind,
+    item_id: &str,
+    owner_id: &str,
+    deleted_by: &str,
+) -> Result<(), ApiError> {
+    let item = live_item(state, kind, item_id, owner_id).await?.ok_or((
+        StatusCode::NOT_FOUND,
+        "Item not found or unauthorized".to_string(),
+    ))?;
     let resources = affected_resources(state, kind, item_id, owner_id).await?;
 
     if policy::retention_days(state).await == 0 {
@@ -123,7 +188,11 @@ pub async fn move_to_trash(state: &AppState, kind: TrashKind, item_id: &str, own
     Ok(())
 }
 
-async fn move_to_root_if_parent_gone(state: &AppState, kind: TrashKind, item_id: &str) -> Result<(), ApiError> {
+async fn move_to_root_if_parent_gone(
+    state: &AppState,
+    kind: TrashKind,
+    item_id: &str,
+) -> Result<(), ApiError> {
     let parent_query = match kind {
         TrashKind::Document => sql("SELECT folder_id FROM documents WHERE id = $1"),
         TrashKind::Project => sql("SELECT folder_id FROM projects WHERE id = $1"),
@@ -140,12 +209,14 @@ async fn move_to_root_if_parent_gone(state: &AppState, kind: TrashKind, item_id:
         return Ok(());
     };
 
-    let parent_alive = sqlx::query_as::<_, (String,)>(sql("SELECT id FROM folders WHERE id = $1 AND deleted_at IS NULL"))
-        .bind(&parent)
-        .fetch_optional(&state.db)
-        .await
-        .map_err(internal_error)?
-        .is_some();
+    let parent_alive = sqlx::query_as::<_, (String,)>(sql(
+        "SELECT id FROM folders WHERE id = $1 AND deleted_at IS NULL",
+    ))
+    .bind(&parent)
+    .fetch_optional(&state.db)
+    .await
+    .map_err(internal_error)?
+    .is_some();
     if parent_alive {
         return Ok(());
     }
@@ -156,11 +227,20 @@ async fn move_to_root_if_parent_gone(state: &AppState, kind: TrashKind, item_id:
         TrashKind::File => sql("UPDATE files SET folder_id = NULL WHERE id = $1"),
         TrashKind::Folder => sql("UPDATE folders SET parent_id = NULL WHERE id = $1"),
     };
-    sqlx::query(detach_query).bind(item_id).execute(&state.db).await.map_err(internal_error)?;
+    sqlx::query(detach_query)
+        .bind(item_id)
+        .execute(&state.db)
+        .await
+        .map_err(internal_error)?;
     Ok(())
 }
 
-pub async fn restore_rows(state: &AppState, trash_id: &str, kind: TrashKind, item_id: &str) -> Result<(), ApiError> {
+pub async fn restore_rows(
+    state: &AppState,
+    trash_id: &str,
+    kind: TrashKind,
+    item_id: &str,
+) -> Result<(), ApiError> {
     let mut transaction = state.db.begin().await.map_err(internal_error)?;
     let restore_queries = [
         sql("UPDATE folders SET deleted_at = NULL, trash_id = NULL WHERE trash_id = $1"),
@@ -169,7 +249,11 @@ pub async fn restore_rows(state: &AppState, trash_id: &str, kind: TrashKind, ite
         sql("UPDATE files SET deleted_at = NULL, trash_id = NULL WHERE trash_id = $1"),
     ];
     for query in restore_queries {
-        sqlx::query(query).bind(trash_id).execute(&mut *transaction).await.map_err(internal_error)?;
+        sqlx::query(query)
+            .bind(trash_id)
+            .execute(&mut *transaction)
+            .await
+            .map_err(internal_error)?;
     }
     sqlx::query(sql("DELETE FROM trash_items WHERE id = $1"))
         .bind(trash_id)

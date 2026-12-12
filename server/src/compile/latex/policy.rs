@@ -1,13 +1,13 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use axum::{extract::State, http::StatusCode, Json};
+use axum::{Json, extract::State, http::StatusCode};
 use axum_extra::extract::cookie::SignedCookieJar;
 use serde::{Deserialize, Serialize};
 
+use crate::AppState;
 use crate::admin::site_settings::{load_settings, save_settings};
 use crate::admin::users::require_admin;
 use crate::compile::latex::is_latex_path;
-use crate::AppState;
 
 pub const TURNED_OFF_MESSAGE: &str = "LaTeX is turned off on this server.";
 
@@ -35,23 +35,37 @@ pub fn check_enabled() -> Result<(), ApiError> {
 }
 
 pub fn check_entrypoint(entrypoint: &str) -> Result<(), ApiError> {
-    if is_latex_path(entrypoint) { check_enabled() } else { Ok(()) }
+    if is_latex_path(entrypoint) {
+        check_enabled()
+    } else {
+        Ok(())
+    }
 }
 
 pub async fn reload(state: &AppState) {
     let settings = load_settings(state, "latex.").await;
-    let enabled = settings.get(ENABLED_KEY).map(|value| value == "true").unwrap_or(true);
+    let enabled = settings
+        .get(ENABLED_KEY)
+        .map(|value| value == "true")
+        .unwrap_or(true);
     ENABLED.store(enabled, Ordering::Relaxed);
 }
 
 pub async fn own_policy() -> Json<LatexPolicy> {
-    Json(LatexPolicy { enabled: is_enabled() })
+    Json(LatexPolicy {
+        enabled: is_enabled(),
+    })
 }
 
-pub async fn get_policy(State(state): State<AppState>, jar: SignedCookieJar) -> Result<Json<LatexPolicy>, ApiError> {
+pub async fn get_policy(
+    State(state): State<AppState>,
+    jar: SignedCookieJar,
+) -> Result<Json<LatexPolicy>, ApiError> {
     require_admin(&state, &jar).await?;
     reload(&state).await;
-    Ok(Json(LatexPolicy { enabled: is_enabled() }))
+    Ok(Json(LatexPolicy {
+        enabled: is_enabled(),
+    }))
 }
 
 pub async fn update_policy(
@@ -66,7 +80,13 @@ pub async fn update_policy(
         .map_err(crate::http::server_errors::hidden)?;
     reload(&state).await;
 
-    let summary = if payload.enabled { "LaTeX turned on" } else { "LaTeX turned off" };
+    let summary = if payload.enabled {
+        "LaTeX turned on"
+    } else {
+        "LaTeX turned off"
+    };
     crate::admin::audit::record(&state, &admin_id, &client, "settings.latex", "", summary).await;
-    Ok(Json(LatexPolicy { enabled: is_enabled() }))
+    Ok(Json(LatexPolicy {
+        enabled: is_enabled(),
+    }))
 }

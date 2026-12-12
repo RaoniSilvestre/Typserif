@@ -1,10 +1,10 @@
-use axum::{extract::State, http::StatusCode, Json};
+use axum::{Json, extract::State, http::StatusCode};
 use axum_extra::extract::cookie::SignedCookieJar;
 use serde::{Deserialize, Serialize};
 
+use crate::AppState;
 use crate::admin::site_settings::{load_settings, save_settings};
 use crate::admin::users::require_admin;
-use crate::AppState;
 
 const MAX_VERSIONS_KEY: &str = "storage.max_versions_per_project";
 const AUTOMATIC_VERSIONS_KEY: &str = "storage.project_automatic_versions";
@@ -37,17 +37,31 @@ impl ProjectVersionSettings {
 
 pub async fn load(state: &AppState) -> ProjectVersionSettings {
     let settings = load_settings(state, "storage.").await;
-    let number = |key: &str| settings.get(key).and_then(|value| value.parse::<i64>().ok()).unwrap_or(0);
+    let number = |key: &str| {
+        settings
+            .get(key)
+            .and_then(|value| value.parse::<i64>().ok())
+            .unwrap_or(0)
+    };
     ProjectVersionSettings {
         max_versions: number(MAX_VERSIONS_KEY),
-        automatic_versions: settings.get(AUTOMATIC_VERSIONS_KEY).map(|value| value == "true").unwrap_or(true),
+        automatic_versions: settings
+            .get(AUTOMATIC_VERSIONS_KEY)
+            .map(|value| value == "true")
+            .unwrap_or(true),
         max_file_mb: number(MAX_FILE_MB_KEY),
     }
 }
 
-pub async fn get_settings(State(state): State<AppState>, jar: SignedCookieJar) -> Result<Json<ProjectVersionSettingsResponse>, ApiError> {
+pub async fn get_settings(
+    State(state): State<AppState>,
+    jar: SignedCookieJar,
+) -> Result<Json<ProjectVersionSettingsResponse>, ApiError> {
     require_admin(&state, &jar).await?;
-    Ok(Json(ProjectVersionSettingsResponse { settings: load(&state).await, removed_versions: 0 }))
+    Ok(Json(ProjectVersionSettingsResponse {
+        settings: load(&state).await,
+        removed_versions: 0,
+    }))
 }
 
 pub async fn update_settings(
@@ -58,17 +72,26 @@ pub async fn update_settings(
 ) -> Result<Json<ProjectVersionSettingsResponse>, ApiError> {
     let admin_id = require_admin(&state, &jar).await?;
     if !(0..=HIGHEST_VERSION_LIMIT).contains(&payload.max_versions) {
-        return Err((StatusCode::BAD_REQUEST, format!("The version limit must be between 0 and {HIGHEST_VERSION_LIMIT}")));
+        return Err((
+            StatusCode::BAD_REQUEST,
+            format!("The version limit must be between 0 and {HIGHEST_VERSION_LIMIT}"),
+        ));
     }
     if !(0..=HIGHEST_FILE_MB).contains(&payload.max_file_mb) {
-        return Err((StatusCode::BAD_REQUEST, format!("The file size limit must be between 0 and {HIGHEST_FILE_MB} MB")));
+        return Err((
+            StatusCode::BAD_REQUEST,
+            format!("The file size limit must be between 0 and {HIGHEST_FILE_MB} MB"),
+        ));
     }
 
     save_settings(
         &state,
         &[
             (MAX_VERSIONS_KEY, payload.max_versions.to_string()),
-            (AUTOMATIC_VERSIONS_KEY, payload.automatic_versions.to_string()),
+            (
+                AUTOMATIC_VERSIONS_KEY,
+                payload.automatic_versions.to_string(),
+            ),
             (MAX_FILE_MB_KEY, payload.max_file_mb.to_string()),
         ],
     )
@@ -78,13 +101,28 @@ pub async fn update_settings(
     let summary = format!(
         "keep {}, automatic {}, largest file {} MB",
         payload.max_versions,
-        if payload.automatic_versions { "on" } else { "off" },
+        if payload.automatic_versions {
+            "on"
+        } else {
+            "off"
+        },
         payload.max_file_mb
     );
-    crate::admin::audit::record(&state, &admin_id, &client, "settings.project_versions", "", &summary).await;
+    crate::admin::audit::record(
+        &state,
+        &admin_id,
+        &client,
+        "settings.project_versions",
+        "",
+        &summary,
+    )
+    .await;
 
     let removed_versions = super::retention::prune_all_projects(&state, payload.max_versions)
         .await
         .map_err(crate::http::server_errors::hidden)?;
-    Ok(Json(ProjectVersionSettingsResponse { settings: payload, removed_versions }))
+    Ok(Json(ProjectVersionSettingsResponse {
+        settings: payload,
+        removed_versions,
+    }))
 }

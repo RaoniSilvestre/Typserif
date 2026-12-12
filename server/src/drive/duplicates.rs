@@ -1,7 +1,7 @@
 use axum::{
+    Json,
     extract::{Path, State},
     http::StatusCode,
-    Json,
 };
 use axum_extra::extract::cookie::SignedCookieJar;
 use serde::Serialize;
@@ -9,6 +9,7 @@ use sqlx::{Any, Transaction};
 use uuid::Uuid;
 
 use crate::{
+    AppState,
     db::sql,
     drive::{
         documents::saved_text,
@@ -16,7 +17,6 @@ use crate::{
     },
     realtime::live_documents::{document_room, live_text, project_file_room},
     sharing::access::{document_role, forbidden},
-    AppState,
 };
 
 type ApiError = (StatusCode, String);
@@ -46,7 +46,11 @@ fn copy_name(name: &str) -> String {
     format!("{base}{suffix}")
 }
 
-fn destination_folder(item_owner_id: &str, item_folder_id: &Option<String>, user_id: &str) -> Option<String> {
+fn destination_folder(
+    item_owner_id: &str,
+    item_folder_id: &Option<String>,
+    user_id: &str,
+) -> Option<String> {
     if item_owner_id == user_id {
         item_folder_id.clone()
     } else {
@@ -54,7 +58,11 @@ fn destination_folder(item_owner_id: &str, item_folder_id: &Option<String>, user
     }
 }
 
-async fn file_rows(state: &AppState, statement: &'static str, binds: &[&str]) -> Result<Vec<(String, i64)>, ApiError> {
+async fn file_rows(
+    state: &AppState,
+    statement: &'static str,
+    binds: &[&str],
+) -> Result<Vec<(String, i64)>, ApiError> {
     let mut query = sqlx::query_as::<_, (String, i64)>(sql(statement));
     for value in binds {
         query = query.bind(value.to_string());
@@ -62,7 +70,12 @@ async fn file_rows(state: &AppState, statement: &'static str, binds: &[&str]) ->
     query.fetch_all(&state.db).await.map_err(internal_error)
 }
 
-async fn copy_file(transaction: &mut Transaction<'static, Any>, file_id: &str, owner_id: &str, document_id: &str) -> Result<(), ApiError> {
+async fn copy_file(
+    transaction: &mut Transaction<'static, Any>,
+    file_id: &str,
+    owner_id: &str,
+    document_id: &str,
+) -> Result<(), ApiError> {
     sqlx::query(sql(
         "INSERT INTO files (id, owner_id, document_id, folder_id, name, mime_type, data, size_bytes, storage_key) \
          SELECT $1, $2, $3, NULL, name, mime_type, data, size_bytes, storage_key FROM files WHERE id = $4",
@@ -77,13 +90,19 @@ async fn copy_file(transaction: &mut Transaction<'static, Any>, file_id: &str, o
     Ok(())
 }
 
-async fn link_file(transaction: &mut Transaction<'static, Any>, file_id: &str, document_id: &str) -> Result<(), ApiError> {
-    sqlx::query(sql("INSERT INTO document_shared_files (document_id, file_id) VALUES ($1, $2)"))
-        .bind(document_id)
-        .bind(file_id)
-        .execute(&mut **transaction)
-        .await
-        .map_err(internal_error)?;
+async fn link_file(
+    transaction: &mut Transaction<'static, Any>,
+    file_id: &str,
+    document_id: &str,
+) -> Result<(), ApiError> {
+    sqlx::query(sql(
+        "INSERT INTO document_shared_files (document_id, file_id) VALUES ($1, $2)",
+    ))
+    .bind(document_id)
+    .bind(file_id)
+    .execute(&mut **transaction)
+    .await
+    .map_err(internal_error)?;
     Ok(())
 }
 
@@ -93,7 +112,9 @@ pub async fn duplicate_document(
     jar: SignedCookieJar,
 ) -> Result<Json<DuplicateCreated>, ApiError> {
     let user_id = session_user(&jar)?;
-    let (document, _) = document_role(&state, &id, &Some(user_id.clone())).await.ok_or_else(forbidden)?;
+    let (document, _) = document_role(&state, &id, &Some(user_id.clone()))
+        .await
+        .ok_or_else(forbidden)?;
     if crate::compile::latex::is_latex(&document) {
         crate::compile::latex::policy::check_enabled()?;
     }
@@ -105,7 +126,12 @@ pub async fn duplicate_document(
     };
     let content = encode_text_blob(&text);
 
-    let attached_files = file_rows(&state, "SELECT id, size_bytes FROM files WHERE document_id = $1 AND deleted_at IS NULL", &[id.as_str()]).await?;
+    let attached_files = file_rows(
+        &state,
+        "SELECT id, size_bytes FROM files WHERE document_id = $1 AND deleted_at IS NULL",
+        &[id.as_str()],
+    )
+    .await?;
     let linked_files = file_rows(
         &state,
         "SELECT f.id, f.size_bytes FROM files f INNER JOIN document_shared_files l ON l.file_id = f.id \
@@ -119,7 +145,12 @@ pub async fn duplicate_document(
         .chain(linked_files.iter().filter(|_| !same_owner))
         .map(|(_, size)| size)
         .sum();
-    crate::accounts::storage::ensure_room(&state, &user_id, content.len() as i64 + copied_file_bytes).await?;
+    crate::accounts::storage::ensure_room(
+        &state,
+        &user_id,
+        content.len() as i64 + copied_file_bytes,
+    )
+    .await?;
 
     let copy_id = Uuid::new_v4().to_string();
     let folder_id = destination_folder(&document.owner_id, &document.folder_id, &user_id);
@@ -154,7 +185,13 @@ pub async fn duplicate_document(
     Ok(Json(DuplicateCreated { id: copy_id }))
 }
 
-async fn current_file_content(state: &AppState, project_id: &str, file_id: &str, kind: &str, stored: Option<Vec<u8>>) -> Vec<u8> {
+async fn current_file_content(
+    state: &AppState,
+    project_id: &str,
+    file_id: &str,
+    kind: &str,
+    stored: Option<Vec<u8>>,
+) -> Vec<u8> {
     if kind == "text" {
         if let Some(text) = live_text(state, &project_file_room(project_id, file_id)).await {
             return encode_text_blob(&text);
@@ -169,21 +206,28 @@ pub async fn duplicate_project(
     jar: SignedCookieJar,
 ) -> Result<Json<DuplicateCreated>, ApiError> {
     let user_id = session_user(&jar)?;
-    let (project, _) = project_role(&state, &id, &Some(user_id.clone())).await.ok_or_else(forbidden)?;
+    let (project, _) = project_role(&state, &id, &Some(user_id.clone()))
+        .await
+        .ok_or_else(forbidden)?;
     crate::compile::latex::policy::check_entrypoint(&project.entrypoint)?;
 
-    let rows = sqlx::query_as::<_, ProjectFileRow>(sql("SELECT id, path, kind, content, mime_type FROM project_files WHERE project_id = $1"))
-        .bind(&id)
-        .fetch_all(&state.db)
-        .await
-        .map_err(internal_error)?;
+    let rows = sqlx::query_as::<_, ProjectFileRow>(sql(
+        "SELECT id, path, kind, content, mime_type FROM project_files WHERE project_id = $1",
+    ))
+    .bind(&id)
+    .fetch_all(&state.db)
+    .await
+    .map_err(internal_error)?;
 
     let mut files = Vec::with_capacity(rows.len());
     for (file_id, path, kind, stored, mime_type) in rows {
         let content = current_file_content(&state, &id, &file_id, &kind, stored).await;
         files.push((path, kind, content, mime_type));
     }
-    let total_bytes: i64 = files.iter().map(|(_, _, content, _)| content.len() as i64).sum();
+    let total_bytes: i64 = files
+        .iter()
+        .map(|(_, _, content, _)| content.len() as i64)
+        .sum();
     crate::accounts::storage::ensure_room(&state, &user_id, total_bytes).await?;
 
     let copy_id = Uuid::new_v4().to_string();

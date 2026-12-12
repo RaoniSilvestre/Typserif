@@ -24,16 +24,26 @@ impl LibraryAccess {
     }
 }
 
-pub async fn resolve(state: &AppState, user_id: &str, library: &str) -> Result<LibraryAccess, ApiError> {
+pub async fn resolve(
+    state: &AppState,
+    user_id: &str,
+    library: &str,
+) -> Result<LibraryAccess, ApiError> {
     match library {
         SERVER_LIBRARY => Ok(LibraryAccess {
             scope: FontScope::Server,
             can_edit: crate::packages::policy::is_admin(state, user_id).await?,
         }),
-        PERSONAL_LIBRARY => Ok(LibraryAccess { scope: FontScope::Account(user_id.to_string()), can_edit: true }),
+        PERSONAL_LIBRARY => Ok(LibraryAccess {
+            scope: FontScope::Account(user_id.to_string()),
+            can_edit: true,
+        }),
         team_id => {
             let role = crate::teams::require_role(state, team_id, user_id).await?;
-            Ok(LibraryAccess { scope: FontScope::Account(team_id.to_string()), can_edit: role.can_manage_members() })
+            Ok(LibraryAccess {
+                scope: FontScope::Account(team_id.to_string()),
+                can_edit: role.can_manage_members(),
+            })
         }
     }
 }
@@ -42,6 +52,8 @@ pub async fn can_read(state: &AppState, user_id: &str, scope: &FontScope) -> boo
     match scope {
         FontScope::Server => true,
         FontScope::Account(account_id) if account_id == user_id => true,
-        FontScope::Account(account_id) => crate::teams::membership(state, account_id, user_id).await.is_some(),
+        FontScope::Account(account_id) => crate::teams::membership(state, account_id, user_id)
+            .await
+            .is_some(),
     }
 }

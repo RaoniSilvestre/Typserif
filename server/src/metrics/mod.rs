@@ -4,4 +4,4 @@ mod recorder;
 mod system;
 mod timeline;
 
-pub use recorder::{record, start, timed, Metric};
+pub use recorder::{Metric, record, start, timed};

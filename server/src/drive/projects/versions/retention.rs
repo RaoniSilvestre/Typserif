@@ -1,5 +1,5 @@
-use crate::db::sql;
 use crate::AppState;
+use crate::db::sql;
 
 async fn remove_unused_blobs(state: &AppState, project_id: &str) -> Result<(), sqlx::Error> {
     sqlx::query(sql(
@@ -13,7 +13,11 @@ async fn remove_unused_blobs(state: &AppState, project_id: &str) -> Result<(), s
     Ok(())
 }
 
-pub async fn prune_project(state: &AppState, project_id: &str, limit: i64) -> Result<u64, sqlx::Error> {
+pub async fn prune_project(
+    state: &AppState,
+    project_id: &str,
+    limit: i64,
+) -> Result<u64, sqlx::Error> {
     let mut removed = 0;
     if limit > 0 {
         let version_ids = sqlx::query_as::<_, (String,)>(sql(
@@ -24,10 +28,12 @@ pub async fn prune_project(state: &AppState, project_id: &str, limit: i64) -> Re
         .await?;
 
         for (version_id,) in version_ids.into_iter().skip(limit as usize) {
-            sqlx::query(sql("DELETE FROM project_version_files WHERE version_id = $1"))
-                .bind(&version_id)
-                .execute(&state.db)
-                .await?;
+            sqlx::query(sql(
+                "DELETE FROM project_version_files WHERE version_id = $1",
+            ))
+            .bind(&version_id)
+            .execute(&state.db)
+            .await?;
             removed += sqlx::query(sql("DELETE FROM project_versions WHERE id = $1"))
                 .bind(&version_id)
                 .execute(&state.db)

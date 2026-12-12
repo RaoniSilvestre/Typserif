@@ -12,7 +12,9 @@ fn pending() -> &'static Mutex<HashSet<String>> {
 }
 
 pub fn library_changed(state: &AppState, account_id: &str) {
-    let Ok(mut waiting) = pending().lock() else { return };
+    let Ok(mut waiting) = pending().lock() else {
+        return;
+    };
     if !waiting.insert(account_id.to_string()) {
         return;
     }

@@ -1,10 +1,10 @@
 use axum::{
+    Json,
     extract::{
-        ws::{Message, WebSocket, WebSocketUpgrade},
         Path, State,
+        ws::{Message, WebSocket, WebSocketUpgrade},
     },
     http::{HeaderMap, StatusCode},
-    Json,
 };
 use axum_extra::extract::cookie::SignedCookieJar;
 use futures_util::{SinkExt, StreamExt};
@@ -13,8 +13,8 @@ use std::time::Duration;
 use tokio::sync::{broadcast, watch};
 use uuid::Uuid;
 
-use crate::cluster::ClusterEvent;
 use crate::AppState;
+use crate::cluster::ClusterEvent;
 use crate::db::sql;
 
 fn hash_token(token: &str) -> String {
@@ -95,15 +95,26 @@ pub async fn notify_devices_of_save(state: &AppState, user_id: &str, event: Devi
     }
 
     for recipient in recipients {
-        state.cluster.publish_event(&ClusterEvent::DeviceNotification { user_id: recipient.clone(), event: event.clone() });
+        state
+            .cluster
+            .publish_event(&ClusterEvent::DeviceNotification {
+                user_id: recipient.clone(),
+                event: event.clone(),
+            });
         deliver_local(state, &recipient, event.clone()).await;
     }
 }
 
 async fn collaborators_of(state: &AppState, event: &DeviceEvent) -> Vec<String> {
     let (query, resource_id) = match (&event.document_id, &event.project_id) {
-        (Some(document_id), _) => ("SELECT user_id FROM collaborators WHERE document_id = $1", document_id),
-        (None, Some(project_id)) => ("SELECT user_id FROM project_collaborators WHERE project_id = $1", project_id),
+        (Some(document_id), _) => (
+            "SELECT user_id FROM collaborators WHERE document_id = $1",
+            document_id,
+        ),
+        (None, Some(project_id)) => (
+            "SELECT user_id FROM project_collaborators WHERE project_id = $1",
+            project_id,
+        ),
         _ => return Vec::new(),
     };
 
@@ -261,12 +272,14 @@ pub async fn revoke_device(
     let user_id =
         get_user_id(&jar).ok_or((StatusCode::UNAUTHORIZED, "Not authenticated".to_string()))?;
 
-    let result = sqlx::query(sql("DELETE FROM device_tokens WHERE id = $1 AND user_id = $2"))
-        .bind(&id)
-        .bind(&user_id)
-        .execute(&state.db)
-        .await
-        .map_err(crate::http::server_errors::hidden)?;
+    let result = sqlx::query(sql(
+        "DELETE FROM device_tokens WHERE id = $1 AND user_id = $2",
+    ))
+    .bind(&id)
+    .bind(&user_id)
+    .execute(&state.db)
+    .await
+    .map_err(crate::http::server_errors::hidden)?;
 
     if result.rows_affected() == 0 {
         return Err((StatusCode::NOT_FOUND, "Device not found".to_string()));

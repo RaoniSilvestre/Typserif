@@ -1,14 +1,16 @@
-
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
-use crate::compile::compiler::{cache_max_idle, cache_memory_budget, env_usize, Preview, ProjectInput, TypstCompiler};
+use crate::AppState;
+use crate::compile::compiler::{
+    Preview, ProjectInput, TypstCompiler, cache_max_idle, cache_memory_budget, env_usize,
+};
 use crate::compile::preview;
 use crate::db::sql;
-use crate::AppState;
 
-static COMPILED: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+static COMPILED: LazyLock<Mutex<HashMap<String, Instant>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
 static RUNNING: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(|| Mutex::new(HashSet::new()));
 
 pub fn note_compiled(target: &str) {
@@ -21,7 +23,11 @@ pub fn note_compiled(target: &str) {
 pub fn is_warm(target: &str) -> bool {
     COMPILED
         .lock()
-        .map(|compiled| compiled.get(target).is_some_and(|at| at.elapsed() < cache_max_idle()))
+        .map(|compiled| {
+            compiled
+                .get(target)
+                .is_some_and(|at| at.elapsed() < cache_max_idle())
+        })
         .unwrap_or(false)
 }
 
@@ -30,7 +36,9 @@ struct Running(String);
 impl Running {
     fn start(target: &str) -> Option<Self> {
         let mut running = RUNNING.lock().ok()?;
-        running.insert(target.to_string()).then(|| Running(target.to_string()))
+        running
+            .insert(target.to_string())
+            .then(|| Running(target.to_string()))
     }
 }
 
@@ -50,28 +58,46 @@ fn lower_thread_priority() {
     }
 }
 
-async fn compile_in_background(input: ProjectInput, key: Option<String>, target: String, low_priority: bool) -> bool {
+async fn compile_in_background(
+    input: ProjectInput,
+    key: Option<String>,
+    target: String,
+    low_priority: bool,
+) -> bool {
     let Some(permit) = crate::compile::limits::try_acquire_background() else {
         tracing::info!("Warm-up: skipped {target}, every compile slot is in use");
         return false;
     };
     let (sender, receiver) = tokio::sync::oneshot::channel();
-    let spawned = std::thread::Builder::new().name("typst-warm-up".into()).spawn(move || {
-        let _permit = permit;
-        if low_priority {
-            lower_thread_priority();
-        }
-        let started = Instant::now();
-        let result = TypstCompiler.compile_svg(input);
-        let ok = result.is_ok();
-        if let Ok(Preview { svgs, stats, notes, outside_dependencies: Some(today), .. }) = result {
-            if let Some(key) = key {
-                preview::store::save(&key, &target, &svgs, &stats, &notes, today);
+    let spawned = std::thread::Builder::new()
+        .name("typst-warm-up".into())
+        .spawn(move || {
+            let _permit = permit;
+            if low_priority {
+                lower_thread_priority();
             }
-        }
-        tracing::info!("Warm-up: compiled {target} in {} ms{}", started.elapsed().as_millis(), if ok { "" } else { " (with errors)" });
-        let _ = sender.send(ok);
-    });
+            let started = Instant::now();
+            let result = TypstCompiler.compile_svg(input);
+            let ok = result.is_ok();
+            if let Ok(Preview {
+                svgs,
+                stats,
+                notes,
+                outside_dependencies: Some(today),
+                ..
+            }) = result
+            {
+                if let Some(key) = key {
+                    preview::store::save(&key, &target, &svgs, &stats, &notes, today);
+                }
+            }
+            tracing::info!(
+                "Warm-up: compiled {target} in {} ms{}",
+                started.elapsed().as_millis(),
+                if ok { "" } else { " (with errors)" }
+            );
+            let _ = sender.send(ok);
+        });
     match spawned {
         Ok(_) => receiver.await.unwrap_or(false),
         Err(error) => {
@@ -114,13 +140,24 @@ impl WarmUpSettings {
     }
 }
 
-async fn recent_targets(state: &AppState, settings: &WarmUpSettings) -> Vec<(String, String, String)> {
-    let since = (chrono::Utc::now() - chrono::Duration::days(settings.max_age_days as i64)).format("%Y-%m-%d %H:%M:%S").to_string();
+async fn recent_targets(
+    state: &AppState,
+    settings: &WarmUpSettings,
+) -> Vec<(String, String, String)> {
+    let since = (chrono::Utc::now() - chrono::Duration::days(settings.max_age_days as i64))
+        .format("%Y-%m-%d %H:%M:%S")
+        .to_string();
     let limit = settings.count as i64;
     let mut targets = Vec::new();
     let queries = [
-        ("project", "SELECT id, owner_id, updated_at FROM projects WHERE deleted_at IS NULL AND updated_at >= $1 ORDER BY updated_at DESC LIMIT $2"),
-        ("document", "SELECT id, owner_id, updated_at FROM documents WHERE deleted_at IS NULL AND updated_at >= $1 ORDER BY updated_at DESC LIMIT $2"),
+        (
+            "project",
+            "SELECT id, owner_id, updated_at FROM projects WHERE deleted_at IS NULL AND updated_at >= $1 ORDER BY updated_at DESC LIMIT $2",
+        ),
+        (
+            "document",
+            "SELECT id, owner_id, updated_at FROM documents WHERE deleted_at IS NULL AND updated_at >= $1 ORDER BY updated_at DESC LIMIT $2",
+        ),
     ];
     for (kind, statement) in queries {
         let rows = sqlx::query_as::<_, (String, String, String)>(sql(statement))
@@ -129,7 +166,10 @@ async fn recent_targets(state: &AppState, settings: &WarmUpSettings) -> Vec<(Str
             .fetch_all(&state.db)
             .await
             .unwrap_or_default();
-        targets.extend(rows.into_iter().map(|(id, owner, updated)| (format!("{kind}:{id}"), owner, updated)));
+        targets.extend(
+            rows.into_iter()
+                .map(|(id, owner, updated)| (format!("{kind}:{id}"), owner, updated)),
+        );
     }
     targets.sort_by(|a, b| b.2.cmp(&a.2));
     targets.truncate(settings.count);
@@ -147,7 +187,10 @@ pub fn spawn_start_up_warm_up(state: AppState) {
         let started = Instant::now();
         let queue = Arc::new(Mutex::new(recent_targets(&state, &settings).await));
         let total = queue.lock().map(|queue| queue.len()).unwrap_or(0);
-        tracing::info!("Warm-up: compiling {total} recently edited projects and documents, {} at a time", settings.parallel);
+        tracing::info!(
+            "Warm-up: compiling {total} recently edited projects and documents, {} at a time",
+            settings.parallel
+        );
         let workers: Vec<_> = (0..settings.parallel.min(total.max(1)))
             .map(|_| {
                 let state = state.clone();
@@ -176,7 +219,10 @@ pub fn spawn_start_up_warm_up(state: AppState) {
         for worker in workers {
             warmed += worker.await.unwrap_or(0);
         }
-        tracing::info!("Warm-up: {warmed} of {total} warmed in {} ms", started.elapsed().as_millis());
+        tracing::info!(
+            "Warm-up: {warmed} of {total} warmed in {} ms",
+            started.elapsed().as_millis()
+        );
     });
 }
 
@@ -195,7 +241,9 @@ async fn warm_up_one(state: &AppState, target: &str, owner: String) -> bool {
         files: None,
         known_pages: None,
     };
-    let Some(source) = crate::compile::handlers::resolve_source(state, &request, &Some(owner)).await else {
+    let Some(source) =
+        crate::compile::handlers::resolve_source(state, &request, &Some(owner)).await
+    else {
         return false;
     };
     let input = source.input;

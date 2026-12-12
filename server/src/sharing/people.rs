@@ -2,14 +2,14 @@ use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
+use axum::Json;
 use axum::extract::{Query, State};
 use axum::http::StatusCode;
-use axum::Json;
 use serde::{Deserialize, Serialize};
 
+use crate::AppState;
 use crate::accounts::sessions::CurrentSession;
 use crate::db::{sql, sql_owned};
-use crate::AppState;
 
 type ApiError = (StatusCode, String);
 
@@ -62,25 +62,40 @@ fn exact_lookups() -> &'static Mutex<HashMap<String, (Instant, u32)>> {
 }
 
 fn allow_exact_lookup(user_id: &str) -> bool {
-    let Ok(mut lookups) = exact_lookups().lock() else { return false };
+    let Ok(mut lookups) = exact_lookups().lock() else {
+        return false;
+    };
     lookups.retain(|_, (started, _)| started.elapsed() < EXACT_LOOKUP_WINDOW);
-    let (_, count) = lookups.entry(user_id.to_string()).or_insert((Instant::now(), 0));
+    let (_, count) = lookups
+        .entry(user_id.to_string())
+        .or_insert((Instant::now(), 0));
     *count += 1;
     *count <= EXACT_LOOKUPS_PER_WINDOW
 }
 
 pub fn looks_like_full_email(query: &str) -> bool {
-    let Some((name, domain)) = query.split_once('@') else { return false };
-    !name.is_empty() && !domain.contains('@') && domain.split('.').filter(|part| !part.is_empty()).count() >= 2 && !domain.ends_with('.')
+    let Some((name, domain)) = query.split_once('@') else {
+        return false;
+    };
+    !name.is_empty()
+        && !domain.contains('@')
+        && domain.split('.').filter(|part| !part.is_empty()).count() >= 2
+        && !domain.ends_with('.')
 }
 
 pub fn matches(query: &str, username: &str, email: &str) -> bool {
     let query = query.trim().to_lowercase();
-    query.is_empty() || username.to_lowercase().contains(&query) || email.to_lowercase().starts_with(&query)
+    query.is_empty()
+        || username.to_lowercase().contains(&query)
+        || email.to_lowercase().starts_with(&query)
 }
 
 async fn rows(state: &AppState, statement: &'static str, id: &str) -> Vec<(String, String)> {
-    sqlx::query_as::<_, (String, String)>(sql(statement)).bind(id).fetch_all(&state.db).await.unwrap_or_default()
+    sqlx::query_as::<_, (String, String)>(sql(statement))
+        .bind(id)
+        .fetch_all(&state.db)
+        .await
+        .unwrap_or_default()
 }
 
 fn note(contacts: &mut HashMap<String, Closeness>, rows: Vec<(String, String)>) {
@@ -94,14 +109,15 @@ fn note(contacts: &mut HashMap<String, Closeness>, rows: Vec<(String, String)>) 
 }
 
 async fn contacts(state: &AppState, user_id: &str) -> HashMap<String, Closeness> {
-    let team_ids: Vec<String> = sqlx::query_as::<_, (String,)>(sql("SELECT team_id FROM team_members WHERE user_id = $1"))
-        .bind(user_id)
-        .fetch_all(&state.db)
-        .await
-        .unwrap_or_default()
-        .into_iter()
-        .map(|(team_id,)| team_id)
-        .collect();
+    let team_ids: Vec<String> =
+        sqlx::query_as::<_, (String,)>(sql("SELECT team_id FROM team_members WHERE user_id = $1"))
+            .bind(user_id)
+            .fetch_all(&state.db)
+            .await
+            .unwrap_or_default()
+            .into_iter()
+            .map(|(team_id,)| team_id)
+            .collect();
 
     let mut found = HashMap::new();
     for account_id in std::iter::once(user_id.to_string()).chain(team_ids) {
@@ -120,7 +136,10 @@ async fn contacts(state: &AppState, user_id: &str) -> HashMap<String, Closeness>
 async fn people_by_id(state: &AppState, ids: &[String]) -> Vec<(String, String, String)> {
     let mut people = Vec::new();
     for batch in ids.chunks(USERS_PER_QUERY) {
-        let placeholders = (1..=batch.len()).map(|index| format!("${index}")).collect::<Vec<_>>().join(", ");
+        let placeholders = (1..=batch.len())
+            .map(|index| format!("${index}"))
+            .collect::<Vec<_>>()
+            .join(", ");
         let statement = format!(
             "SELECT id, username, email FROM users WHERE id IN ({placeholders}) AND account_kind = 'user' AND email IS NOT NULL"
         );
@@ -151,7 +170,11 @@ pub async fn suggestions(
 ) -> Result<Json<Vec<Person>>, ApiError> {
     let user_id = session.0.user_id;
     let query = request.query.trim().to_string();
-    if query.len() > MAX_QUERY_LENGTH || !super::people_policy::load_policy(&state).await.suggestions_enabled {
+    if query.len() > MAX_QUERY_LENGTH
+        || !super::people_policy::load_policy(&state)
+            .await
+            .suggestions_enabled
+    {
         return Ok(Json(Vec::new()));
     }
 
@@ -161,15 +184,47 @@ pub async fn suggestions(
         .await
         .into_iter()
         .filter(|(_, username, email)| matches(&query, username, email))
-        .map(|(id, username, email)| (closeness[&id].clone(), Person { id, username, email, known: true }))
+        .map(|(id, username, email)| {
+            (
+                closeness[&id].clone(),
+                Person {
+                    id,
+                    username,
+                    email,
+                    known: true,
+                },
+            )
+        })
         .collect();
-    known.sort_by(|(left, _), (right, _)| right.times.cmp(&left.times).then_with(|| right.latest.cmp(&left.latest)));
-    let mut people: Vec<Person> = known.into_iter().take(MAX_SUGGESTIONS).map(|(_, person)| person).collect();
+    known.sort_by(|(left, _), (right, _)| {
+        right
+            .times
+            .cmp(&left.times)
+            .then_with(|| right.latest.cmp(&left.latest))
+    });
+    let mut people: Vec<Person> = known
+        .into_iter()
+        .take(MAX_SUGGESTIONS)
+        .map(|(_, person)| person)
+        .collect();
 
-    let already_listed = people.iter().any(|person| person.email.eq_ignore_ascii_case(&query));
+    let already_listed = people
+        .iter()
+        .any(|person| person.email.eq_ignore_ascii_case(&query));
     if looks_like_full_email(&query) && !already_listed && allow_exact_lookup(&user_id) {
-        if let Some((id, username, email)) = person_with_email(&state, &query).await.filter(|(id, _, _)| *id != user_id) {
-            people.insert(0, Person { id, username, email, known: false });
+        if let Some((id, username, email)) = person_with_email(&state, &query)
+            .await
+            .filter(|(id, _, _)| *id != user_id)
+        {
+            people.insert(
+                0,
+                Person {
+                    id,
+                    username,
+                    email,
+                    known: false,
+                },
+            );
         }
     }
     Ok(Json(people))

@@ -9,7 +9,8 @@ struct SessionCounts {
     per_user: HashMap<String, usize>,
 }
 
-static SESSIONS: LazyLock<Mutex<SessionCounts>> = LazyLock::new(|| Mutex::new(SessionCounts::default()));
+static SESSIONS: LazyLock<Mutex<SessionCounts>> =
+    LazyLock::new(|| Mutex::new(SessionCounts::default()));
 
 pub struct LspSlot {
     user_id: Option<String>,
@@ -29,7 +30,9 @@ impl LspSlot {
             sessions.per_user.insert(user.clone(), used + 1);
         }
         sessions.total += 1;
-        Some(Self { user_id: user_id.clone() })
+        Some(Self {
+            user_id: user_id.clone(),
+        })
     }
 }
 

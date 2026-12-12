@@ -1,18 +1,18 @@
+use axum::Json;
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
-use axum::Json;
 use axum_extra::extract::cookie::{Cookie, CookieJar, SameSite};
 use chrono::{TimeDelta, Utc};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use crate::AppState;
 use crate::accounts::client_info::ClientInfo;
 use crate::accounts::email_code::CODE_ATTEMPT_RULES;
+use crate::accounts::models::{User, UserProfile};
 use crate::accounts::two_factor::{self, Method};
 use crate::accounts::{auth, cookies, lookup, passwords, sessions};
 use crate::db::sql;
-use crate::accounts::models::{User, UserProfile};
-use crate::AppState;
 
 type ApiError = (StatusCode, String);
 
@@ -61,8 +61,15 @@ struct PendingSignIn {
 }
 
 fn view_for(change_password: bool, second_factor: Option<Method>) -> PendingView {
-    let next_step = if change_password { NextStep::ChangePassword } else { NextStep::TwoFactor };
-    PendingView { next_step, method: second_factor }
+    let next_step = if change_password {
+        NextStep::ChangePassword
+    } else {
+        NextStep::TwoFactor
+    };
+    PendingView {
+        next_step,
+        method: second_factor,
+    }
 }
 
 impl PendingSignIn {
@@ -96,11 +103,16 @@ fn pending_cookie(token: String) -> Cookie<'static> {
 }
 
 fn cleared_pending_cookie() -> Cookie<'static> {
-    Cookie::build(PENDING_COOKIE).path(PENDING_COOKIE_PATH).build()
+    Cookie::build(PENDING_COOKIE)
+        .path(PENDING_COOKIE_PATH)
+        .build()
 }
 
 fn expired() -> ApiError {
-    (StatusCode::UNAUTHORIZED, "This sign-in has expired. Sign in again.".to_string())
+    (
+        StatusCode::UNAUTHORIZED,
+        "This sign-in has expired. Sign in again.".to_string(),
+    )
 }
 
 async fn send_code_quietly(state: &AppState, user_id: &str) {
@@ -109,21 +121,32 @@ async fn send_code_quietly(state: &AppState, user_id: &str) {
     }
 }
 
-pub async fn begin(state: &AppState, user: &User, first_step: FirstStep, change_password: bool, client: &ClientInfo) -> Result<Outcome, ApiError> {
+pub async fn begin(
+    state: &AppState,
+    user: &User,
+    first_step: FirstStep,
+    change_password: bool,
+    client: &ClientInfo,
+) -> Result<Outcome, ApiError> {
     let method = two_factor::method_of(state, &user.id).await;
-    let second_factor = method.filter(|method| !(*method == Method::Email && first_step == FirstStep::EmailCode));
+    let second_factor =
+        method.filter(|method| !(*method == Method::Email && first_step == FirstStep::EmailCode));
     if !change_password && second_factor.is_none() {
-        return sessions::start_session(state, &user.id, client).await.map(Outcome::SignedIn);
+        return sessions::start_session(state, &user.id, client)
+            .await
+            .map(Outcome::SignedIn);
     }
 
     let token = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
     let now = Utc::now();
-    sqlx::query(sql("DELETE FROM pending_sign_ins WHERE user_id = $1 OR expires_at < $2"))
-        .bind(&user.id)
-        .bind(sessions::format_time(now))
-        .execute(&state.db)
-        .await
-        .map_err(crate::http::server_errors::hidden)?;
+    sqlx::query(sql(
+        "DELETE FROM pending_sign_ins WHERE user_id = $1 OR expires_at < $2",
+    ))
+    .bind(&user.id)
+    .bind(sessions::format_time(now))
+    .execute(&state.db)
+    .await
+    .map_err(crate::http::server_errors::hidden)?;
     sqlx::query(sql(
         "INSERT INTO pending_sign_ins (id, user_id, token_hash, change_password, second_factor, expires_at) VALUES ($1, $2, $3, $4, $5, $6)",
     ))
@@ -140,15 +163,26 @@ pub async fn begin(state: &AppState, user: &User, first_step: FirstStep, change_
     if !change_password && second_factor == Some(Method::Email) {
         send_code_quietly(state, &user.id).await;
     }
-    Ok(Outcome::Pending(pending_cookie(token), view_for(change_password, second_factor)))
+    Ok(Outcome::Pending(
+        pending_cookie(token),
+        view_for(change_password, second_factor),
+    ))
 }
 
-pub async fn respond(state: &AppState, jar: CookieJar, user_id: &str, outcome: Outcome) -> Result<(CookieJar, Json<SignInResult>), ApiError> {
+pub async fn respond(
+    state: &AppState,
+    jar: CookieJar,
+    user_id: &str,
+    outcome: Outcome,
+) -> Result<(CookieJar, Json<SignInResult>), ApiError> {
     match outcome {
         Outcome::SignedIn(cookie) => {
             let user = lookup::user_by_id(state, user_id).await?.ok_or(expired())?;
             let profile = auth::profile_for(state, user).await;
-            Ok((jar.add(cookie).remove(cleared_pending_cookie()), Json(SignInResult::SignedIn(profile))))
+            Ok((
+                jar.add(cookie).remove(cleared_pending_cookie()),
+                Json(SignInResult::SignedIn(profile)),
+            ))
         }
         Outcome::Pending(cookie, view) => Ok((jar.add(cookie), Json(SignInResult::Pending(view)))),
     }
@@ -185,7 +219,12 @@ async fn load_pending(state: &AppState, headers: &HeaderMap) -> Result<PendingSi
     })
 }
 
-async fn finish(state: &AppState, jar: CookieJar, pending: &PendingSignIn, client: &ClientInfo) -> Result<(CookieJar, Json<SignInResult>), ApiError> {
+async fn finish(
+    state: &AppState,
+    jar: CookieJar,
+    pending: &PendingSignIn,
+    client: &ClientInfo,
+) -> Result<(CookieJar, Json<SignInResult>), ApiError> {
     let removed = sqlx::query(sql("DELETE FROM pending_sign_ins WHERE id = $1"))
         .bind(&pending.id)
         .execute(&state.db)
@@ -198,7 +237,10 @@ async fn finish(state: &AppState, jar: CookieJar, pending: &PendingSignIn, clien
     respond(state, jar, &pending.user_id, Outcome::SignedIn(cookie)).await
 }
 
-pub async fn pending_status(State(state): State<AppState>, headers: HeaderMap) -> Result<Json<PendingView>, ApiError> {
+pub async fn pending_status(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<Json<PendingView>, ApiError> {
     Ok(Json(load_pending(&state, &headers).await?.view()))
 }
 
@@ -211,7 +253,10 @@ pub async fn change_password(
 ) -> Result<(CookieJar, Json<SignInResult>), ApiError> {
     let pending = load_pending(&state, &headers).await?;
     if !pending.change_password {
-        return Err((StatusCode::BAD_REQUEST, "No new password is needed".to_string()));
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "No new password is needed".to_string(),
+        ));
     }
     passwords::check_account_password(&state, &payload.new_password).await?;
     let password_hash = passwords::hash_password(&payload.new_password)
@@ -229,15 +274,23 @@ pub async fn change_password(
     if pending.second_factor.is_none() {
         return finish(&state, jar, &pending, &client).await;
     }
-    sqlx::query(sql("UPDATE pending_sign_ins SET change_password = 0 WHERE id = $1"))
-        .bind(&pending.id)
-        .execute(&state.db)
-        .await
-        .map_err(crate::http::server_errors::hidden)?;
+    sqlx::query(sql(
+        "UPDATE pending_sign_ins SET change_password = 0 WHERE id = $1",
+    ))
+    .bind(&pending.id)
+    .execute(&state.db)
+    .await
+    .map_err(crate::http::server_errors::hidden)?;
     if pending.second_factor == Some(Method::Email) {
         send_code_quietly(&state, &pending.user_id).await;
     }
-    Ok((jar, Json(SignInResult::Pending(view_for(false, pending.second_factor)))))
+    Ok((
+        jar,
+        Json(SignInResult::Pending(view_for(
+            false,
+            pending.second_factor,
+        ))),
+    ))
 }
 
 pub async fn verify_code(
@@ -249,21 +302,42 @@ pub async fn verify_code(
 ) -> Result<(CookieJar, Json<SignInResult>), ApiError> {
     let pending = load_pending(&state, &headers).await?;
     if pending.change_password || pending.second_factor.is_none() {
-        return Err((StatusCode::BAD_REQUEST, "Choose a new password first".to_string()));
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "Choose a new password first".to_string(),
+        ));
     }
-    state.login_guard.ensure_allowed(CODE_SCOPE, &pending.user_id, &client.ip_address)?;
+    state
+        .login_guard
+        .ensure_allowed(CODE_SCOPE, &pending.user_id, &client.ip_address)?;
     if !two_factor::accepts_code(&state, &pending.user_id, &payload.code).await {
-        state.login_guard.record_failure(CODE_SCOPE, &pending.user_id, &client.ip_address, CODE_ATTEMPT_RULES);
-        return Err((StatusCode::UNAUTHORIZED, "The code is wrong or has expired".to_string()));
+        state.login_guard.record_failure(
+            CODE_SCOPE,
+            &pending.user_id,
+            &client.ip_address,
+            CODE_ATTEMPT_RULES,
+        );
+        return Err((
+            StatusCode::UNAUTHORIZED,
+            "The code is wrong or has expired".to_string(),
+        ));
     }
-    state.login_guard.record_success(CODE_SCOPE, &pending.user_id);
+    state
+        .login_guard
+        .record_success(CODE_SCOPE, &pending.user_id);
     finish(&state, jar, &pending, &client).await
 }
 
-pub async fn resend_email_code(State(state): State<AppState>, headers: HeaderMap) -> Result<StatusCode, ApiError> {
+pub async fn resend_email_code(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<StatusCode, ApiError> {
     let pending = load_pending(&state, &headers).await?;
     if pending.change_password || pending.second_factor != Some(Method::Email) {
-        return Err((StatusCode::BAD_REQUEST, "This sign-in does not use email codes".to_string()));
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "This sign-in does not use email codes".to_string(),
+        ));
     }
     two_factor::send_email_code_to_user(&state, &pending.user_id).await?;
     Ok(StatusCode::ACCEPTED)

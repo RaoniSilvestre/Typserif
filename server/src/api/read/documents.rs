@@ -1,18 +1,18 @@
+use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::http::HeaderMap;
 use axum::response::Response;
-use axum::Json;
 use serde::{Deserialize, Serialize};
 use sqlx::FromRow;
 
 use super::{database_error, not_found};
-use crate::api::authentication::{authenticate, ApiScope};
-use crate::db::sql;
-use crate::drive::comments::{document_comments, CommentView};
-use crate::drive::people::PersonSummary;
-use crate::drive::suggestions::{document_suggestions, SuggestionView};
-use crate::drive::documents::versions::{current_text, find_version, list_versions, VersionView};
 use crate::AppState;
+use crate::api::authentication::{ApiScope, authenticate};
+use crate::db::sql;
+use crate::drive::comments::{CommentView, document_comments};
+use crate::drive::documents::versions::{VersionView, current_text, find_version, list_versions};
+use crate::drive::people::PersonSummary;
+use crate::drive::suggestions::{SuggestionView, document_suggestions};
 
 #[derive(Serialize, FromRow)]
 pub struct DocumentSummary {
@@ -60,7 +60,11 @@ impl From<VersionView> for VersionSummary {
     }
 }
 
-pub async fn owned_document(state: &AppState, account_id: &str, document_id: &str) -> Result<DocumentSummary, Response> {
+pub async fn owned_document(
+    state: &AppState,
+    account_id: &str,
+    document_id: &str,
+) -> Result<DocumentSummary, Response> {
     sqlx::query_as::<_, DocumentSummary>(sql(
         "SELECT id, title, folder_id, created_at, updated_at FROM documents WHERE id = $1 AND owner_id = $2 AND deleted_at IS NULL",
     ))
@@ -115,8 +119,12 @@ pub async fn get_document_versions(
 ) -> Result<Json<Vec<VersionSummary>>, Response> {
     let caller = authenticate(&state, &headers, ApiScope::Read).await?;
     owned_document(&state, &caller.account_id, &document_id).await?;
-    let versions = list_versions(&state, &document_id).await.map_err(database_error)?;
-    Ok(Json(versions.into_iter().map(VersionSummary::from).collect()))
+    let versions = list_versions(&state, &document_id)
+        .await
+        .map_err(database_error)?;
+    Ok(Json(
+        versions.into_iter().map(VersionSummary::from).collect(),
+    ))
 }
 
 pub async fn get_document_version(
@@ -140,7 +148,10 @@ pub async fn get_document_comments(
 ) -> Result<Json<Vec<CommentView>>, Response> {
     let caller = authenticate(&state, &headers, ApiScope::Read).await?;
     owned_document(&state, &caller.account_id, &document_id).await?;
-    document_comments(&state, &document_id).await.map(Json).map_err(database_error)
+    document_comments(&state, &document_id)
+        .await
+        .map(Json)
+        .map_err(database_error)
 }
 
 pub async fn get_document_suggestions(
@@ -150,5 +161,8 @@ pub async fn get_document_suggestions(
 ) -> Result<Json<Vec<SuggestionView>>, Response> {
     let caller = authenticate(&state, &headers, ApiScope::Read).await?;
     owned_document(&state, &caller.account_id, &document_id).await?;
-    document_suggestions(&state, &document_id).await.map(Json).map_err(database_error)
+    document_suggestions(&state, &document_id)
+        .await
+        .map(Json)
+        .map_err(database_error)
 }

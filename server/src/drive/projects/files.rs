@@ -1,25 +1,27 @@
 use axum::{
-    extract::{Path, State, Multipart},
+    Json,
+    extract::{Multipart, Path, State},
     http::StatusCode,
     response::IntoResponse,
-    Json,
 };
 use axum_extra::extract::cookie::SignedCookieJar;
 use std::collections::HashMap;
 use uuid::Uuid;
 
-use crate::{
-    drive::projects::paths::clean_project_path,
-    desktop::devices::{notify_devices, DeviceEvent},
-    drive::models::{CreateProjectFileRequest, Project, ProjectEntrypoint, ProjectFile, UpdateProjectFileRequest},
-    AppState,
+use super::zip_import::{ArchiveFile, archive, policy::load_policy};
+use super::{
+    can_edit_role, decode_text_blob, editable_project, encode_text_blob, is_text_path,
+    project_entrypoint_after_removal, project_role, read_only,
 };
 use crate::db::sql;
 use crate::realtime::live_documents;
-use super::zip_import::{archive, policy::load_policy, ArchiveFile};
-use super::{
-    can_edit_role, decode_text_blob, editable_project, encode_text_blob, is_text_path, project_entrypoint_after_removal, project_role,
-    read_only,
+use crate::{
+    AppState,
+    desktop::devices::{DeviceEvent, notify_devices},
+    drive::models::{
+        CreateProjectFileRequest, Project, ProjectEntrypoint, ProjectFile, UpdateProjectFileRequest,
+    },
+    drive::projects::paths::clean_project_path,
 };
 
 pub async fn list_project_files(
@@ -88,7 +90,11 @@ struct StoredText {
     content: Option<Vec<u8>>,
 }
 
-async fn stored_text(state: &AppState, project_id: &str, path: &str) -> Result<Option<StoredText>, (StatusCode, String)> {
+async fn stored_text(
+    state: &AppState,
+    project_id: &str,
+    path: &str,
+) -> Result<Option<StoredText>, (StatusCode, String)> {
     let row = sqlx::query_as::<_, (String, Option<Vec<u8>>)>(sql("SELECT id, content FROM project_files WHERE project_id = $1 AND path = $2 AND kind = 'text'"))
         .bind(project_id)
         .bind(path)
@@ -98,14 +104,24 @@ async fn stored_text(state: &AppState, project_id: &str, path: &str) -> Result<O
     Ok(row.map(|(file_id, content)| StoredText { file_id, content }))
 }
 
-async fn uploaded_text_content(state: &AppState, project_id: &str, path: &str, text: &str) -> Result<Vec<u8>, (StatusCode, String)> {
+async fn uploaded_text_content(
+    state: &AppState,
+    project_id: &str,
+    path: &str,
+    text: &str,
+) -> Result<Vec<u8>, (StatusCode, String)> {
     Ok(match stored_text(state, project_id, path).await? {
         Some(stored) => live_documents::merge_text_into_blob(stored.content.as_deref(), text),
         None => encode_text_blob(text),
     })
 }
 
-async fn update_open_document(state: &AppState, project_id: &str, path: &str, text: &str) -> Result<(), (StatusCode, String)> {
+async fn update_open_document(
+    state: &AppState,
+    project_id: &str,
+    path: &str,
+    text: &str,
+) -> Result<(), (StatusCode, String)> {
     let Some(stored) = stored_text(state, project_id, path).await? else {
         return Ok(());
     };
@@ -113,7 +129,8 @@ async fn update_open_document(state: &AppState, project_id: &str, path: &str, te
     if live_documents::room(state, &room_id).await.is_none() {
         return Ok(());
     }
-    let content = live_documents::store_text(state, &room_id, stored.content.as_deref(), text).await;
+    let content =
+        live_documents::store_text(state, &room_id, stored.content.as_deref(), text).await;
     sqlx::query(sql("UPDATE project_files SET content = $1 WHERE id = $2"))
         .bind(content)
         .bind(&stored.file_id)
@@ -130,9 +147,16 @@ struct ProjectUpload {
 }
 
 impl ProjectUpload {
-    fn from_archive(folder: &Option<String>, file: ArchiveFile) -> Result<Self, (StatusCode, String)> {
+    fn from_archive(
+        folder: &Option<String>,
+        file: ArchiveFile,
+    ) -> Result<Self, (StatusCode, String)> {
         let path = clean_project_path(&within_folder(folder, &file.path))?;
-        Ok(Self { mime_type: crate::templates::create::mime_type(&path).to_string(), path, data: file.data })
+        Ok(Self {
+            mime_type: crate::templates::create::mime_type(&path).to_string(),
+            path,
+            data: file.data,
+        })
     }
 }
 
@@ -143,7 +167,10 @@ fn within_folder(folder: &Option<String>, path: &str) -> String {
     }
 }
 
-async fn stored_sizes(state: &AppState, project_id: &str) -> Result<HashMap<String, i64>, (StatusCode, String)> {
+async fn stored_sizes(
+    state: &AppState,
+    project_id: &str,
+) -> Result<HashMap<String, i64>, (StatusCode, String)> {
     let rows = sqlx::query_as::<_, (String, i64)>(sql("SELECT path, CAST(COALESCE(LENGTH(content), 0) AS BIGINT) FROM project_files WHERE project_id = $1"))
         .bind(project_id)
         .fetch_all(&state.db)
@@ -153,11 +180,19 @@ async fn stored_sizes(state: &AppState, project_id: &str) -> Result<HashMap<Stri
 }
 
 /// Writes uploaded files into a project, replacing files at the same paths, and returns the stored paths.
-async fn store_uploads(state: &AppState, project: &Project, uploads: Vec<ProjectUpload>) -> Result<Vec<String>, (StatusCode, String)> {
+async fn store_uploads(
+    state: &AppState,
+    project: &Project,
+    uploads: Vec<ProjectUpload>,
+) -> Result<Vec<String>, (StatusCode, String)> {
     let existing = stored_sizes(state, &project.id).await?;
     let mut added_bytes = 0i64;
     for upload in &uploads {
-        let size = if is_text_path(&upload.path) { encode_text_blob(&String::from_utf8_lossy(&upload.data)).len() } else { upload.data.len() };
+        let size = if is_text_path(&upload.path) {
+            encode_text_blob(&String::from_utf8_lossy(&upload.data)).len()
+        } else {
+            upload.data.len()
+        };
         added_bytes += size as i64 - existing.get(&upload.path).copied().unwrap_or(0);
     }
     crate::accounts::storage::ensure_room(state, &project.owner_id, added_bytes).await?;
@@ -168,7 +203,8 @@ async fn store_uploads(state: &AppState, project: &Project, uploads: Vec<Project
         let (kind, content) = if is_text_path(&upload.path) {
             let text = String::from_utf8_lossy(&upload.data).into_owned();
             let content = if existing.contains_key(&upload.path) {
-                let content = uploaded_text_content(state, &project.id, &upload.path, &text).await?;
+                let content =
+                    uploaded_text_content(state, &project.id, &upload.path, &text).await?;
                 replaced_texts.push((upload.path.clone(), text));
                 content
             } else {
@@ -181,7 +217,11 @@ async fn store_uploads(state: &AppState, project: &Project, uploads: Vec<Project
         rows.push((upload.path, kind, content, upload.mime_type));
     }
 
-    let mut transaction = state.db.begin().await.map_err(crate::http::server_errors::hidden)?;
+    let mut transaction = state
+        .db
+        .begin()
+        .await
+        .map_err(crate::http::server_errors::hidden)?;
     let mut stored = Vec::with_capacity(rows.len());
     for (path, kind, content, mime_type) in rows {
         sqlx::query(
@@ -200,7 +240,10 @@ async fn store_uploads(state: &AppState, project: &Project, uploads: Vec<Project
         .map_err(crate::http::server_errors::hidden)?;
         stored.push(path);
     }
-    transaction.commit().await.map_err(crate::http::server_errors::hidden)?;
+    transaction
+        .commit()
+        .await
+        .map_err(crate::http::server_errors::hidden)?;
 
     for (path, text) in replaced_texts {
         update_open_document(state, &project.id, &path, &text).await?;
@@ -232,15 +275,33 @@ pub async fn upload_project_file(
     let mut uploads = vec![];
     let mut zip_policy = None;
 
-    while let Some(field) = multipart.next_field().await.map_err(|e| (StatusCode::BAD_REQUEST, e.to_string()))? {
+    while let Some(field) = multipart
+        .next_field()
+        .await
+        .map_err(|e| (StatusCode::BAD_REQUEST, e.to_string()))?
+    {
         if field.name() == Some("folder") && field.file_name().is_none() {
-            let text = field.text().await.map_err(|e| (StatusCode::BAD_REQUEST, e.to_string()))?;
-            folder = if text.trim().is_empty() { None } else { Some(clean_project_path(&text)?) };
+            let text = field
+                .text()
+                .await
+                .map_err(|e| (StatusCode::BAD_REQUEST, e.to_string()))?;
+            folder = if text.trim().is_empty() {
+                None
+            } else {
+                Some(clean_project_path(&text)?)
+            };
             continue;
         }
         let name = field.file_name().unwrap_or("unnamed").to_string();
-        let mime_type = field.content_type().unwrap_or("application/octet-stream").to_string();
-        let data = field.bytes().await.map_err(|e| (StatusCode::BAD_REQUEST, e.to_string()))?.to_vec();
+        let mime_type = field
+            .content_type()
+            .unwrap_or("application/octet-stream")
+            .to_string();
+        let data = field
+            .bytes()
+            .await
+            .map_err(|e| (StatusCode::BAD_REQUEST, e.to_string()))?
+            .to_vec();
         crate::integrations::virus_scan::check(&data, &name).await?;
 
         if is_zip_name(&name) {
@@ -249,16 +310,22 @@ pub async fn upload_project_file(
             }
             let policy = zip_policy.clone().unwrap_or_default();
             if policy.enabled {
-                let files = tokio::task::spawn_blocking(move || archive::unpack_keeping_folders(data, &policy))
-                    .await
-                    .map_err(crate::http::server_errors::hidden)??;
+                let files = tokio::task::spawn_blocking(move || {
+                    archive::unpack_keeping_folders(data, &policy)
+                })
+                .await
+                .map_err(crate::http::server_errors::hidden)??;
                 for file in files {
                     uploads.push(ProjectUpload::from_archive(&folder, file)?);
                 }
                 continue;
             }
         }
-        uploads.push(ProjectUpload { path: clean_project_path(&within_folder(&folder, &name))?, mime_type, data });
+        uploads.push(ProjectUpload {
+            path: clean_project_path(&within_folder(&folder, &name))?,
+            mime_type,
+            data,
+        });
     }
 
     let uploaded = store_uploads(&state, &project, uploads).await?;
@@ -279,9 +346,9 @@ pub async fn get_project_file(
         .await
         .ok_or((StatusCode::UNAUTHORIZED, "Unauthorized".to_string()))?;
 
-    let file = sqlx::query_as::<_, (String, String, Option<Vec<u8>>)>(
-        sql("SELECT kind, mime_type, content FROM project_files WHERE id = $1 AND project_id = $2")
-    )
+    let file = sqlx::query_as::<_, (String, String, Option<Vec<u8>>)>(sql(
+        "SELECT kind, mime_type, content FROM project_files WHERE id = $1 AND project_id = $2",
+    ))
     .bind(&file_id)
     .bind(&id)
     .fetch_optional(&state.db)
@@ -295,7 +362,9 @@ pub async fn get_project_file(
     if kind == "binary" {
         Ok(crate::security::user_content::response(&mime_type, bytes))
     } else {
-        Ok(crate::security::user_content::text_response(decode_text_blob(&bytes)))
+        Ok(crate::security::user_content::text_response(
+            decode_text_blob(&bytes),
+        ))
     }
 }
 
@@ -310,16 +379,26 @@ pub async fn update_project_file(
     let path = clean_project_path(&payload.path)?;
     let old_path = project_file_path(&state, &id, &file_id).await?;
 
-    let mut transaction = state.db.begin().await.map_err(crate::http::server_errors::hidden)?;
-    sqlx::query(sql("UPDATE project_files SET path = $1 WHERE id = $2 AND project_id = $3"))
-        .bind(&path)
-        .bind(&file_id)
-        .bind(&id)
-        .execute(&mut *transaction)
+    let mut transaction = state
+        .db
+        .begin()
         .await
         .map_err(crate::http::server_errors::hidden)?;
+    sqlx::query(sql(
+        "UPDATE project_files SET path = $1 WHERE id = $2 AND project_id = $3",
+    ))
+    .bind(&path)
+    .bind(&file_id)
+    .bind(&id)
+    .execute(&mut *transaction)
+    .await
+    .map_err(crate::http::server_errors::hidden)?;
 
-    let entrypoint = if old_path == project.entrypoint { path } else { project.entrypoint.clone() };
+    let entrypoint = if old_path == project.entrypoint {
+        path
+    } else {
+        project.entrypoint.clone()
+    };
     if entrypoint != project.entrypoint {
         sqlx::query(sql("UPDATE projects SET entrypoint = $1 WHERE id = $2"))
             .bind(&entrypoint)
@@ -328,7 +407,10 @@ pub async fn update_project_file(
             .await
             .map_err(crate::http::server_errors::hidden)?;
     }
-    transaction.commit().await.map_err(crate::http::server_errors::hidden)?;
+    transaction
+        .commit()
+        .await
+        .map_err(crate::http::server_errors::hidden)?;
 
     notify_devices(&state, &project.owner_id, DeviceEvent::project(&id)).await;
 
@@ -336,15 +418,21 @@ pub async fn update_project_file(
     Ok(Json(ProjectEntrypoint { entrypoint }))
 }
 
-async fn project_file_path(state: &AppState, project_id: &str, file_id: &str) -> Result<String, (StatusCode, String)> {
-    sqlx::query_as::<_, (String,)>(sql("SELECT path FROM project_files WHERE id = $1 AND project_id = $2"))
-        .bind(file_id)
-        .bind(project_id)
-        .fetch_optional(&state.db)
-        .await
-        .map_err(crate::http::server_errors::hidden)?
-        .map(|(path,)| path)
-        .ok_or((StatusCode::NOT_FOUND, "File not found".to_string()))
+async fn project_file_path(
+    state: &AppState,
+    project_id: &str,
+    file_id: &str,
+) -> Result<String, (StatusCode, String)> {
+    sqlx::query_as::<_, (String,)>(sql(
+        "SELECT path FROM project_files WHERE id = $1 AND project_id = $2",
+    ))
+    .bind(file_id)
+    .bind(project_id)
+    .fetch_optional(&state.db)
+    .await
+    .map_err(crate::http::server_errors::hidden)?
+    .map(|(path,)| path)
+    .ok_or((StatusCode::NOT_FOUND, "File not found".to_string()))
 }
 
 pub async fn delete_project_file(
@@ -356,23 +444,31 @@ pub async fn delete_project_file(
     let project = editable_project(&state, &id, &user_id_opt).await?;
     let old_path = project_file_path(&state, &id, &file_id).await?;
 
-    let mut transaction = state.db.begin().await.map_err(crate::http::server_errors::hidden)?;
-    sqlx::query(sql("DELETE FROM project_files WHERE id = $1 AND project_id = $2"))
-        .bind(&file_id)
-        .bind(&id)
-        .execute(&mut *transaction)
+    let mut transaction = state
+        .db
+        .begin()
         .await
         .map_err(crate::http::server_errors::hidden)?;
+    sqlx::query(sql(
+        "DELETE FROM project_files WHERE id = $1 AND project_id = $2",
+    ))
+    .bind(&file_id)
+    .bind(&id)
+    .execute(&mut *transaction)
+    .await
+    .map_err(crate::http::server_errors::hidden)?;
 
     let entrypoint = if old_path == project.entrypoint {
-        let remaining_paths: Vec<String> = sqlx::query_as::<_, (String,)>(sql("SELECT path FROM project_files WHERE project_id = $1"))
-            .bind(&id)
-            .fetch_all(&mut *transaction)
-            .await
-            .map_err(crate::http::server_errors::hidden)?
-            .into_iter()
-            .map(|(path,)| path)
-            .collect();
+        let remaining_paths: Vec<String> = sqlx::query_as::<_, (String,)>(sql(
+            "SELECT path FROM project_files WHERE project_id = $1",
+        ))
+        .bind(&id)
+        .fetch_all(&mut *transaction)
+        .await
+        .map_err(crate::http::server_errors::hidden)?
+        .into_iter()
+        .map(|(path,)| path)
+        .collect();
         project_entrypoint_after_removal(&project.entrypoint, &remaining_paths)
     } else {
         project.entrypoint.clone()
@@ -385,7 +481,10 @@ pub async fn delete_project_file(
             .await
             .map_err(crate::http::server_errors::hidden)?;
     }
-    transaction.commit().await.map_err(crate::http::server_errors::hidden)?;
+    transaction
+        .commit()
+        .await
+        .map_err(crate::http::server_errors::hidden)?;
 
     notify_devices(&state, &project.owner_id, DeviceEvent::project(&id)).await;
 

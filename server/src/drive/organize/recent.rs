@@ -1,12 +1,12 @@
+use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
-use axum::Json;
 use serde::{Deserialize, Serialize};
 
-use super::item_kind::{can_open, require_open, ItemKind};
+use super::item_kind::{ItemKind, can_open, require_open};
+use crate::AppState;
 use crate::accounts::signed_in::SignedInUser;
 use crate::db::sql;
-use crate::AppState;
 
 type ApiError = (StatusCode, String);
 
@@ -39,24 +39,31 @@ pub async fn record_opened(
 ) -> Result<StatusCode, ApiError> {
     let kind = ItemKind::parse(&kind)?;
     if !matches!(kind, ItemKind::Document | ItemKind::Project) {
-        return Err((StatusCode::BAD_REQUEST, "Only documents and projects are remembered".to_string()));
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "Only documents and projects are remembered".to_string(),
+        ));
     }
     require_open(&state, kind, &item_id, &user_id).await?;
-    sqlx::query(sql("DELETE FROM recent_items WHERE user_id = $1 AND item_kind = $2 AND item_id = $3"))
-        .bind(&user_id)
-        .bind(kind.as_str())
-        .bind(&item_id)
-        .execute(&state.db)
-        .await
-        .map_err(internal_error)?;
-    sqlx::query(sql("INSERT INTO recent_items (user_id, item_kind, item_id, opened_at) VALUES ($1, $2, $3, $4)"))
-        .bind(&user_id)
-        .bind(kind.as_str())
-        .bind(&item_id)
-        .bind(crate::db::timestamp_now())
-        .execute(&state.db)
-        .await
-        .map_err(internal_error)?;
+    sqlx::query(sql(
+        "DELETE FROM recent_items WHERE user_id = $1 AND item_kind = $2 AND item_id = $3",
+    ))
+    .bind(&user_id)
+    .bind(kind.as_str())
+    .bind(&item_id)
+    .execute(&state.db)
+    .await
+    .map_err(internal_error)?;
+    sqlx::query(sql(
+        "INSERT INTO recent_items (user_id, item_kind, item_id, opened_at) VALUES ($1, $2, $3, $4)",
+    ))
+    .bind(&user_id)
+    .bind(kind.as_str())
+    .bind(&item_id)
+    .bind(crate::db::timestamp_now())
+    .execute(&state.db)
+    .await
+    .map_err(internal_error)?;
     trim_history(&state, &user_id).await;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -71,18 +78,26 @@ async fn trim_history(state: &AppState, user_id: &str) {
     .await
     .unwrap_or_default();
     for (kind, item_id) in stale {
-        let _ = sqlx::query(sql("DELETE FROM recent_items WHERE user_id = $1 AND item_kind = $2 AND item_id = $3"))
-            .bind(user_id)
-            .bind(&kind)
-            .bind(&item_id)
-            .execute(&state.db)
-            .await;
+        let _ = sqlx::query(sql(
+            "DELETE FROM recent_items WHERE user_id = $1 AND item_kind = $2 AND item_id = $3",
+        ))
+        .bind(user_id)
+        .bind(&kind)
+        .bind(&item_id)
+        .execute(&state.db)
+        .await;
     }
 }
 
-async fn describe(state: &AppState, kind: ItemKind, item_id: &str) -> Option<(String, Option<String>)> {
+async fn describe(
+    state: &AppState,
+    kind: ItemKind,
+    item_id: &str,
+) -> Option<(String, Option<String>)> {
     let statement = match kind {
-        ItemKind::Document => "SELECT title, language FROM documents WHERE id = $1 AND deleted_at IS NULL",
+        ItemKind::Document => {
+            "SELECT title, language FROM documents WHERE id = $1 AND deleted_at IS NULL"
+        }
         ItemKind::Project => "SELECT name, NULL FROM projects WHERE id = $1 AND deleted_at IS NULL",
         _ => return None,
     };
@@ -113,18 +128,29 @@ pub async fn list_recent(
         if items.len() >= limit {
             break;
         }
-        let Ok(kind) = ItemKind::parse(&kind) else { continue };
+        let Ok(kind) = ItemKind::parse(&kind) else {
+            continue;
+        };
         if !can_open(&state, kind, &item_id, &user_id).await {
             continue;
         }
         if let Some((name, language)) = describe(&state, kind, &item_id).await {
-            items.push(RecentItem { kind: kind.as_str(), id: item_id, name, language, opened_at });
+            items.push(RecentItem {
+                kind: kind.as_str(),
+                id: item_id,
+                name,
+                language,
+                opened_at,
+            });
         }
     }
     Ok(Json(items))
 }
 
-pub async fn clear_recent(State(state): State<AppState>, SignedInUser(user_id): SignedInUser) -> Result<StatusCode, ApiError> {
+pub async fn clear_recent(
+    State(state): State<AppState>,
+    SignedInUser(user_id): SignedInUser,
+) -> Result<StatusCode, ApiError> {
     sqlx::query(sql("DELETE FROM recent_items WHERE user_id = $1"))
         .bind(&user_id)
         .execute(&state.db)

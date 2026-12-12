@@ -3,7 +3,7 @@ use typst::foundations::Bytes;
 use typst::text::{Font, FontStyle};
 
 use super::library::NewFont;
-use super::{is_font_name, ApiError};
+use super::{ApiError, is_font_name};
 use crate::drive::projects::zip_import::archive;
 use crate::drive::projects::zip_import::policy::ZipImportPolicy;
 
@@ -23,10 +23,18 @@ pub struct Intake {
 
 impl Intake {
     fn skip(&mut self, name: &str, reason: &str) {
-        self.skipped.push(SkippedFile { name: name.to_string(), reason: reason.to_string() });
+        self.skipped.push(SkippedFile {
+            name: name.to_string(),
+            reason: reason.to_string(),
+        });
     }
 
-    pub fn add_upload(&mut self, name: &str, data: Vec<u8>, policy: &ZipImportPolicy) -> Result<(), ApiError> {
+    pub fn add_upload(
+        &mut self,
+        name: &str,
+        data: Vec<u8>,
+        policy: &ZipImportPolicy,
+    ) -> Result<(), ApiError> {
         if name.to_lowercase().ends_with(".zip") {
             for file in archive::unpack(data, policy)? {
                 self.add_file(&file.path, file.data);
@@ -40,7 +48,10 @@ impl Intake {
     pub fn add_file(&mut self, path: &str, data: Vec<u8>) {
         let file_name = path.rsplit('/').next().unwrap_or(path);
         let lower = file_name.to_lowercase();
-        if WEB_FONT_EXTENSIONS.iter().any(|extension| lower.ends_with(extension)) {
+        if WEB_FONT_EXTENSIONS
+            .iter()
+            .any(|extension| lower.ends_with(extension))
+        {
             self.skip(file_name, "Web fonts (WOFF, WOFF2) cannot be used by Typst or LaTeX. Use the TTF or OTF version.");
             return;
         }
@@ -109,6 +120,10 @@ mod tests {
     fn rejects_broken_zip_files() {
         let mut intake = Intake::default();
         let policy = ZipImportPolicy::default();
-        assert!(intake.add_upload("fonts.zip", b"not a zip".to_vec(), &policy).is_err());
+        assert!(
+            intake
+                .add_upload("fonts.zip", b"not a zip".to_vec(), &policy)
+                .is_err()
+        );
     }
 }

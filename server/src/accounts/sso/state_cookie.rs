@@ -1,5 +1,5 @@
 use axum_extra::extract::cookie::{Cookie, PrivateCookieJar, SameSite};
-use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
+use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
@@ -51,7 +51,9 @@ pub fn store(jar: PrivateCookieJar, pending: &PendingSignIn) -> PrivateCookieJar
 }
 
 pub fn take(jar: PrivateCookieJar) -> (PrivateCookieJar, Option<PendingSignIn>) {
-    let pending = jar.get(COOKIE_NAME).and_then(|cookie| serde_json::from_str(cookie.value()).ok());
+    let pending = jar
+        .get(COOKIE_NAME)
+        .and_then(|cookie| serde_json::from_str(cookie.value()).ok());
     let jar = jar.remove(Cookie::build(COOKIE_NAME).path(COOKIE_PATH).build());
     (jar, pending)
 }

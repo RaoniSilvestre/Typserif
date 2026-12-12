@@ -6,9 +6,9 @@ use axum::http::StatusCode;
 use serde::Serialize;
 use serde_json::Value;
 
+use super::ApiError;
 use super::intake::read_font;
 use super::library::NewFont;
-use super::ApiError;
 
 const CATALOG_URL: &str = "https://fonts.google.com/metadata/fonts";
 const STYLESHEET_URL: &str = "https://fonts.googleapis.com/css2";
@@ -40,7 +40,11 @@ fn catalog_cache() -> &'static Mutex<Option<CachedCatalog>> {
 }
 
 fn unreachable_error() -> ApiError {
-    (StatusCode::BAD_GATEWAY, "Could not reach Google Fonts. Try again later, or upload the font files instead.".to_string())
+    (
+        StatusCode::BAD_GATEWAY,
+        "Could not reach Google Fonts. Try again later, or upload the font files instead."
+            .to_string(),
+    )
 }
 
 fn unreadable_error() -> ApiError {
@@ -57,9 +61,16 @@ fn agent() -> ureq::Agent {
 
 fn read_limited(response: ureq::Response, limit: u64) -> Result<Vec<u8>, ApiError> {
     let mut bytes = Vec::new();
-    response.into_reader().take(limit + 1).read_to_end(&mut bytes).map_err(|_| unreachable_error())?;
+    response
+        .into_reader()
+        .take(limit + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| unreachable_error())?;
     if bytes.len() as u64 > limit {
-        return Err((StatusCode::PAYLOAD_TOO_LARGE, "A Google font file is larger than this server allows".to_string()));
+        return Err((
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "A Google font file is larger than this server allows".to_string(),
+        ));
     }
     Ok(bytes)
 }
@@ -70,9 +81,15 @@ fn get_bytes(url: &str, limit: u64) -> Result<Vec<u8>, ApiError> {
 }
 
 pub fn parse_catalog(body: &str) -> Result<Vec<GoogleFamily>, ApiError> {
-    let json = body.trim_start().strip_prefix(SAFETY_PREFIX).unwrap_or(body);
+    let json = body
+        .trim_start()
+        .strip_prefix(SAFETY_PREFIX)
+        .unwrap_or(body);
     let value: Value = serde_json::from_str(json).map_err(|_| unreadable_error())?;
-    let list = value.get("familyMetadataList").and_then(Value::as_array).ok_or_else(unreadable_error)?;
+    let list = value
+        .get("familyMetadataList")
+        .and_then(Value::as_array)
+        .ok_or_else(unreadable_error)?;
     Ok(list
         .iter()
         .filter_map(|entry| {
@@ -80,9 +97,16 @@ pub fn parse_catalog(body: &str) -> Result<Vec<GoogleFamily>, ApiError> {
             let styles: Vec<String> = entry.get("fonts")?.as_object()?.keys().cloned().collect();
             Some(GoogleFamily {
                 family,
-                category: entry.get("category").and_then(Value::as_str).unwrap_or_default().to_string(),
+                category: entry
+                    .get("category")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_string(),
                 styles,
-                popularity: entry.get("popularity").and_then(Value::as_i64).unwrap_or(i64::MAX),
+                popularity: entry
+                    .get("popularity")
+                    .and_then(Value::as_i64)
+                    .unwrap_or(i64::MAX),
             })
         })
         .collect())
@@ -90,7 +114,10 @@ pub fn parse_catalog(body: &str) -> Result<Vec<GoogleFamily>, ApiError> {
 
 async fn catalog() -> Result<Arc<Vec<GoogleFamily>>, ApiError> {
     if let Ok(cached) = catalog_cache().lock() {
-        if let Some(catalog) = cached.as_ref().filter(|catalog| catalog.loaded_at.elapsed() < CATALOG_LIFETIME) {
+        if let Some(catalog) = cached
+            .as_ref()
+            .filter(|catalog| catalog.loaded_at.elapsed() < CATALOG_LIFETIME)
+        {
             return Ok(catalog.families.clone());
         }
     }
@@ -102,7 +129,10 @@ async fn catalog() -> Result<Arc<Vec<GoogleFamily>>, ApiError> {
     .map_err(crate::http::server_errors::hidden)??;
     let families = Arc::new(families);
     if let Ok(mut cached) = catalog_cache().lock() {
-        *cached = Some(CachedCatalog { loaded_at: Instant::now(), families: families.clone() });
+        *cached = Some(CachedCatalog {
+            loaded_at: Instant::now(),
+            families: families.clone(),
+        });
     }
     Ok(families)
 }
@@ -111,10 +141,20 @@ pub fn search_catalog(families: &[GoogleFamily], query: &str) -> Vec<GoogleFamil
     let query = query.trim().to_lowercase();
     let mut found: Vec<(usize, &GoogleFamily)> = families
         .iter()
-        .filter_map(|family| family.family.to_lowercase().find(&query).map(|position| (position, family)))
+        .filter_map(|family| {
+            family
+                .family
+                .to_lowercase()
+                .find(&query)
+                .map(|position| (position, family))
+        })
         .collect();
     found.sort_by_key(|(position, family)| (*position != 0, family.popularity));
-    found.into_iter().take(MAX_RESULTS).map(|(_, family)| family.clone()).collect()
+    found
+        .into_iter()
+        .take(MAX_RESULTS)
+        .map(|(_, family)| family.clone())
+        .collect()
 }
 
 pub async fn search(query: &str) -> Result<Vec<GoogleFamily>, ApiError> {
@@ -130,11 +170,21 @@ fn style_axis(style: &str) -> Option<(u8, u16)> {
 }
 
 pub fn stylesheet_url(family: &str, styles: &[String]) -> String {
-    let mut axes: Vec<(u8, u16)> = styles.iter().filter_map(|style| style_axis(style)).collect();
+    let mut axes: Vec<(u8, u16)> = styles
+        .iter()
+        .filter_map(|style| style_axis(style))
+        .collect();
     axes.sort_unstable();
     axes.dedup();
-    let tuples: Vec<String> = axes.iter().map(|(italic, weight)| format!("{italic},{weight}")).collect();
-    format!("{STYLESHEET_URL}?family={}:ital,wght@{}", family.replace(' ', "+"), tuples.join(";"))
+    let tuples: Vec<String> = axes
+        .iter()
+        .map(|(italic, weight)| format!("{italic},{weight}"))
+        .collect();
+    format!(
+        "{STYLESHEET_URL}?family={}:ital,wght@{}",
+        family.replace(' ', "+"),
+        tuples.join(";")
+    )
 }
 
 pub fn font_file_urls(stylesheet: &str) -> Vec<String> {
@@ -150,7 +200,10 @@ pub fn font_file_urls(stylesheet: &str) -> Vec<String> {
 }
 
 fn download_family(family: &GoogleFamily) -> Result<Vec<NewFont>, ApiError> {
-    let stylesheet = get_bytes(&stylesheet_url(&family.family, &family.styles), MAX_CATALOG_BYTES)?;
+    let stylesheet = get_bytes(
+        &stylesheet_url(&family.family, &family.styles),
+        MAX_CATALOG_BYTES,
+    )?;
     let urls = font_file_urls(&String::from_utf8_lossy(&stylesheet));
     if urls.is_empty() {
         return Err(unreadable_error());
@@ -163,7 +216,12 @@ fn download_family(family: &GoogleFamily) -> Result<Vec<NewFont>, ApiError> {
             return Err(unreadable_error());
         };
         font.family = family.family.clone();
-        font.file_name = format!("{}-{}{}.ttf", family.family.replace(' ', ""), font.weight, if font.style == "normal" { "" } else { "Italic" });
+        font.file_name = format!(
+            "{}-{}{}.ttf",
+            family.family.replace(' ', ""),
+            font.weight,
+            if font.style == "normal" { "" } else { "Italic" }
+        );
         fonts.push(font);
     }
     Ok(fonts)
@@ -175,8 +233,13 @@ pub async fn download(family_name: &str) -> Result<Vec<NewFont>, ApiError> {
         .iter()
         .find(|family| family.family.eq_ignore_ascii_case(family_name.trim()))
         .cloned()
-        .ok_or((StatusCode::NOT_FOUND, format!("Google Fonts has no family named {family_name}")))?;
-    tokio::task::spawn_blocking(move || download_family(&family)).await.map_err(crate::http::server_errors::hidden)?
+        .ok_or((
+            StatusCode::NOT_FOUND,
+            format!("Google Fonts has no family named {family_name}"),
+        ))?;
+    tokio::task::spawn_blocking(move || download_family(&family))
+        .await
+        .map_err(crate::http::server_errors::hidden)?
 }
 
 #[cfg(test)]
@@ -202,7 +265,11 @@ mod tests {
         let found = search_catalog(&families, "rob");
         assert_eq!(found[0].family, "Roboto");
         assert_eq!(found[1].family, "Roboto Slab");
-        assert!(search_catalog(&families, "sans").iter().any(|family| family.family == "Open Sans"));
+        assert!(
+            search_catalog(&families, "sans")
+                .iter()
+                .any(|family| family.family == "Open Sans")
+        );
     }
 
     #[test]
@@ -219,6 +286,9 @@ mod tests {
         let css = "@font-face { src: url(https://fonts.gstatic.com/s/roboto/v1/a.ttf) format('truetype'); }\n\
                    @font-face { src: url('https://evil.example/b.ttf') format('truetype'); }\n\
                    @font-face { src: url(https://fonts.gstatic.com/s/roboto/v1/a.ttf) format('truetype'); }";
-        assert_eq!(font_file_urls(css), vec!["https://fonts.gstatic.com/s/roboto/v1/a.ttf".to_string()]);
+        assert_eq!(
+            font_file_urls(css),
+            vec!["https://fonts.gstatic.com/s/roboto/v1/a.ttf".to_string()]
+        );
     }
 }

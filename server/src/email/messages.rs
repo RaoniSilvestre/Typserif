@@ -1,7 +1,7 @@
+use super::OutgoingMessage;
 use super::appearance::EmailMode;
 use super::brand::EmailBrand;
 use super::templates::{self, Template};
-use super::OutgoingMessage;
 
 struct Email<'a> {
     template: &'a Template,
@@ -19,7 +19,11 @@ pub struct SharedItem<'a> {
     pub link: Option<&'a str>,
 }
 
-fn rendered(template: &str, colors: &[(&'static str, String)], values: &[(&'static str, String)]) -> String {
+fn rendered(
+    template: &str,
+    colors: &[(&'static str, String)],
+    values: &[(&'static str, String)],
+) -> String {
     templates::render(template, &[values, colors].concat(), true)
 }
 
@@ -57,11 +61,21 @@ fn build(brand: &EmailBrand, email: Email) -> OutgoingMessage {
     values.push(("site_name", brand.site_name.clone()));
     if let Some((label, link)) = email.button {
         values.push(("link", link.to_string()));
-        values.push(("button", rendered(templates::BUTTON, &colors, &[("label", label.to_string()), ("link", link.to_string())])));
+        values.push((
+            "button",
+            rendered(
+                templates::BUTTON,
+                &colors,
+                &[("label", label.to_string()), ("link", link.to_string())],
+            ),
+        ));
     }
     if let Some(code) = email.code {
         values.push(("code", code.to_string()));
-        values.push(("code_block", rendered(templates::CODE, &colors, &[("code", code.to_string())])));
+        values.push((
+            "code_block",
+            rendered(templates::CODE, &colors, &[("code", code.to_string())]),
+        ));
     }
 
     let html = rendered(
@@ -79,80 +93,125 @@ fn build(brand: &EmailBrand, email: Email) -> OutgoingMessage {
             ("site_line", site_line(&colors)),
         ],
     );
-    let text = templates::render(email.template.text, &values, false).trim().to_string() + "\n";
+    let text = templates::render(email.template.text, &values, false)
+        .trim()
+        .to_string()
+        + "\n";
 
-    OutgoingMessage { subject: email.subject, text, html }
+    OutgoingMessage {
+        subject: email.subject,
+        text,
+        html,
+    }
 }
 
-pub fn email_verification(brand: &EmailBrand, username: &str, link: &str, code: &str, code_minutes: i64) -> OutgoingMessage {
-    build(brand, Email {
-        template: &templates::EMAIL_VERIFICATION,
-        subject: "Confirm your email address".to_string(),
-        heading: "Confirm your email",
-        preheader: "Enter the code or open the link to confirm your email address.".to_string(),
-        button: Some(("Confirm email", link)),
-        code: Some(code),
-        values: vec![
-            ("username", username.to_string()),
-            ("minutes", code_minutes.to_string()),
-        ],
-    })
+pub fn email_verification(
+    brand: &EmailBrand,
+    username: &str,
+    link: &str,
+    code: &str,
+    code_minutes: i64,
+) -> OutgoingMessage {
+    build(
+        brand,
+        Email {
+            template: &templates::EMAIL_VERIFICATION,
+            subject: "Confirm your email address".to_string(),
+            heading: "Confirm your email",
+            preheader: "Enter the code or open the link to confirm your email address.".to_string(),
+            button: Some(("Confirm email", link)),
+            code: Some(code),
+            values: vec![
+                ("username", username.to_string()),
+                ("minutes", code_minutes.to_string()),
+            ],
+        },
+    )
 }
 
 pub fn password_reset(brand: &EmailBrand, username: &str, link: &str) -> OutgoingMessage {
-    build(brand, Email {
-        template: &templates::PASSWORD_RESET,
-        subject: "Reset your password".to_string(),
-        heading: "Reset your password",
-        preheader: "Use this link within 1 hour to choose a new password.".to_string(),
-        button: Some(("Choose a new password", link)),
-        code: None,
-        values: vec![("username", username.to_string())],
-    })
+    build(
+        brand,
+        Email {
+            template: &templates::PASSWORD_RESET,
+            subject: "Reset your password".to_string(),
+            heading: "Reset your password",
+            preheader: "Use this link within 1 hour to choose a new password.".to_string(),
+            button: Some(("Choose a new password", link)),
+            code: None,
+            values: vec![("username", username.to_string())],
+        },
+    )
 }
 
-pub fn sign_in_code(brand: &EmailBrand, username: &str, code: &str, minutes: i64) -> OutgoingMessage {
-    build(brand, Email {
-        template: &templates::SIGN_IN_CODE,
-        subject: format!("Your {} sign-in code is {code}", brand.site_name),
-        heading: "Your sign-in code",
-        preheader: format!("Enter this code to sign in to {}.", brand.site_name),
-        button: None,
-        code: Some(code),
-        values: vec![
-            ("username", username.to_string()),
-            ("minutes", minutes.to_string()),
-        ],
-    })
+pub fn sign_in_code(
+    brand: &EmailBrand,
+    username: &str,
+    code: &str,
+    minutes: i64,
+) -> OutgoingMessage {
+    build(
+        brand,
+        Email {
+            template: &templates::SIGN_IN_CODE,
+            subject: format!("Your {} sign-in code is {code}", brand.site_name),
+            heading: "Your sign-in code",
+            preheader: format!("Enter this code to sign in to {}.", brand.site_name),
+            button: None,
+            code: Some(code),
+            values: vec![
+                ("username", username.to_string()),
+                ("minutes", minutes.to_string()),
+            ],
+        },
+    )
 }
 
 pub fn test_message(brand: &EmailBrand, admin_name: &str) -> OutgoingMessage {
-    build(brand, Email {
-        template: &templates::TEST_MESSAGE,
-        subject: format!("{} test email", brand.site_name),
-        heading: "Email is working",
-        preheader: format!("Outgoing email from {} is set up correctly.", brand.site_name),
-        button: None,
-        code: None,
-        values: vec![("admin", admin_name.to_string())],
-    })
+    build(
+        brand,
+        Email {
+            template: &templates::TEST_MESSAGE,
+            subject: format!("{} test email", brand.site_name),
+            heading: "Email is working",
+            preheader: format!(
+                "Outgoing email from {} is set up correctly.",
+                brand.site_name
+            ),
+            button: None,
+            code: None,
+            values: vec![("admin", admin_name.to_string())],
+        },
+    )
 }
 
-pub fn team_invitation(brand: &EmailBrand, team_name: &str, inviter_name: &str, role: &str, link: Option<&str>) -> OutgoingMessage {
+pub fn team_invitation(
+    brand: &EmailBrand,
+    team_name: &str,
+    inviter_name: &str,
+    role: &str,
+    link: Option<&str>,
+) -> OutgoingMessage {
     let label = format!("Open {}", brand.site_name);
-    build(brand, Email {
-        template: &templates::TEAM_INVITATION,
-        subject: format!("You were added to {team_name}"),
-        heading: "You joined a team",
-        preheader: format!("You now have access to a team space on {}.", brand.site_name),
-        button: link.map(|link| (label.as_str(), link)),
-        code: None,
-        values: vec![
-            ("team", team_name.to_string()),
-            ("inviter", inviter_name.to_string()),
-            ("role", role.to_string()),
-        ],
-    })
+    build(
+        brand,
+        Email {
+            template: &templates::TEAM_INVITATION,
+            subject: format!("You were added to {team_name}"),
+            heading: "You joined a team",
+            preheader: format!(
+                "You now have access to a team space on {}.",
+                brand.site_name
+            ),
+            button: link.map(|link| (label.as_str(), link)),
+            code: None,
+            values: vec![
+                ("team", team_name.to_string()),
+                ("inviter", inviter_name.to_string()),
+                ("role", role.to_string()),
+            ],
+        },
+    )
 }
 
 fn role_action(role: &str) -> &'static str {
@@ -163,40 +222,60 @@ fn role_action(role: &str) -> &'static str {
     }
 }
 
-pub fn item_shared(brand: &EmailBrand, username: &str, inviter_name: &str, item: SharedItem, role: &str) -> OutgoingMessage {
+pub fn item_shared(
+    brand: &EmailBrand,
+    username: &str,
+    inviter_name: &str,
+    item: SharedItem,
+    role: &str,
+) -> OutgoingMessage {
     let label = format!("Open {}", item.kind);
-    build(brand, Email {
-        template: &templates::ITEM_SHARED,
-        subject: format!("{inviter_name} shared \"{}\" with you", item.name),
-        heading: "Shared with you",
-        preheader: format!("{inviter_name} gave you access to a {} on {}.", item.kind, brand.site_name),
-        button: item.link.map(|link| (label.as_str(), link)),
-        code: None,
-        values: vec![
-            ("username", username.to_string()),
-            ("inviter", inviter_name.to_string()),
-            ("kind", item.kind.to_string()),
-            ("item", item.name.to_string()),
-            ("role_action", role_action(role).to_string()),
-        ],
-    })
+    build(
+        brand,
+        Email {
+            template: &templates::ITEM_SHARED,
+            subject: format!("{inviter_name} shared \"{}\" with you", item.name),
+            heading: "Shared with you",
+            preheader: format!(
+                "{inviter_name} gave you access to a {} on {}.",
+                item.kind, brand.site_name
+            ),
+            button: item.link.map(|link| (label.as_str(), link)),
+            code: None,
+            values: vec![
+                ("username", username.to_string()),
+                ("inviter", inviter_name.to_string()),
+                ("kind", item.kind.to_string()),
+                ("item", item.name.to_string()),
+                ("role_action", role_action(role).to_string()),
+            ],
+        },
+    )
 }
 
-pub fn ownership_offered(brand: &EmailBrand, username: &str, owner_name: &str, item: SharedItem) -> OutgoingMessage {
-    build(brand, Email {
-        template: &templates::OWNERSHIP_OFFERED,
-        subject: format!("{owner_name} wants to give you \"{}\"", item.name),
-        heading: "Ownership offered to you",
-        preheader: format!("Accept or decline in the drive on {}.", brand.site_name),
-        button: item.link.map(|link| ("Review in the drive", link)),
-        code: None,
-        values: vec![
-            ("username", username.to_string()),
-            ("owner", owner_name.to_string()),
-            ("kind", item.kind.to_string()),
-            ("item", item.name.to_string()),
-        ],
-    })
+pub fn ownership_offered(
+    brand: &EmailBrand,
+    username: &str,
+    owner_name: &str,
+    item: SharedItem,
+) -> OutgoingMessage {
+    build(
+        brand,
+        Email {
+            template: &templates::OWNERSHIP_OFFERED,
+            subject: format!("{owner_name} wants to give you \"{}\"", item.name),
+            heading: "Ownership offered to you",
+            preheader: format!("Accept or decline in the drive on {}.", brand.site_name),
+            button: item.link.map(|link| ("Review in the drive", link)),
+            code: None,
+            values: vec![
+                ("username", username.to_string()),
+                ("owner", owner_name.to_string()),
+                ("kind", item.kind.to_string()),
+                ("item", item.name.to_string()),
+            ],
+        },
+    )
 }
 
 pub struct NotificationEmail {
@@ -206,59 +285,107 @@ pub struct NotificationEmail {
     pub link: Option<String>,
 }
 
-pub fn notification(brand: &EmailBrand, username: &str, email: &NotificationEmail) -> OutgoingMessage {
+pub fn notification(
+    brand: &EmailBrand,
+    username: &str,
+    email: &NotificationEmail,
+) -> OutgoingMessage {
     let colors = colors_for(brand);
     let preview = email.preview.clone().unwrap_or_default();
-    let quote = if preview.is_empty() { String::new() } else { rendered(templates::QUOTE, &colors, &[("text", preview.clone())]) };
-    build(brand, Email {
-        template: &templates::NOTIFICATION,
-        subject: email.subject.clone(),
-        heading: "Notification",
-        preheader: email.summary.clone(),
-        button: email.link.as_deref().map(|link| ("Open", link)),
-        code: None,
-        values: vec![
-            ("username", username.to_string()),
-            ("summary", email.summary.clone()),
-            ("quote", quote),
-            ("quote_text", preview),
-        ],
-    })
+    let quote = if preview.is_empty() {
+        String::new()
+    } else {
+        rendered(templates::QUOTE, &colors, &[("text", preview.clone())])
+    };
+    build(
+        brand,
+        Email {
+            template: &templates::NOTIFICATION,
+            subject: email.subject.clone(),
+            heading: "Notification",
+            preheader: email.summary.clone(),
+            button: email.link.as_deref().map(|link| ("Open", link)),
+            code: None,
+            values: vec![
+                ("username", username.to_string()),
+                ("summary", email.summary.clone()),
+                ("quote", quote),
+                ("quote_text", preview),
+            ],
+        },
+    )
 }
 
-pub fn digest(brand: &EmailBrand, username: &str, entries: &[NotificationEmail], link: Option<&str>) -> OutgoingMessage {
+pub fn digest(
+    brand: &EmailBrand,
+    username: &str,
+    entries: &[NotificationEmail],
+    link: Option<&str>,
+) -> OutgoingMessage {
     let colors = colors_for(brand);
     let html_entries: String = entries
         .iter()
         .map(|entry| {
-            rendered(templates::DIGEST_ENTRY, &colors, &[
-                ("summary", entry.summary.clone()),
-                ("preview", entry.preview.clone().unwrap_or_default()),
-                ("entry_link", entry.link.clone().unwrap_or_default()),
-            ])
+            rendered(
+                templates::DIGEST_ENTRY,
+                &colors,
+                &[
+                    ("summary", entry.summary.clone()),
+                    ("preview", entry.preview.clone().unwrap_or_default()),
+                    ("entry_link", entry.link.clone().unwrap_or_default()),
+                ],
+            )
         })
         .collect();
     let text_entries = entries
         .iter()
-        .map(|entry| format!("- {}{}", entry.summary, entry.preview.as_deref().map(|preview| format!("\n  {preview}")).unwrap_or_default()))
+        .map(|entry| {
+            format!(
+                "- {}{}",
+                entry.summary,
+                entry
+                    .preview
+                    .as_deref()
+                    .map(|preview| format!("\n  {preview}"))
+                    .unwrap_or_default()
+            )
+        })
         .collect::<Vec<_>>()
         .join("\n");
     let count = entries.len();
-    build(brand, Email {
-        template: &templates::DIGEST,
-        subject: format!("{count} new {} on {}", if count == 1 { "notification" } else { "notifications" }, brand.site_name),
-        heading: "Your summary",
-        preheader: entries.first().map(|entry| entry.summary.clone()).unwrap_or_default(),
-        button: link.map(|link| ("Open the drive", link)),
-        code: None,
-        values: vec![("username", username.to_string()), ("entries", html_entries), ("entries_text", text_entries)],
-    })
+    build(
+        brand,
+        Email {
+            template: &templates::DIGEST,
+            subject: format!(
+                "{count} new {} on {}",
+                if count == 1 {
+                    "notification"
+                } else {
+                    "notifications"
+                },
+                brand.site_name
+            ),
+            heading: "Your summary",
+            preheader: entries
+                .first()
+                .map(|entry| entry.summary.clone())
+                .unwrap_or_default(),
+            button: link.map(|link| ("Open the drive", link)),
+            code: None,
+            values: vec![
+                ("username", username.to_string()),
+                ("entries", html_entries),
+                ("entries_text", text_entries),
+            ],
+        },
+    )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::email::palette::{EmailPalettes, DEFAULT_THEME};
+    use crate::email::palette::{DEFAULT_THEME, EmailPalettes};
 
     fn html(mode: EmailMode) -> String {
         let brand = EmailBrand {
@@ -282,6 +409,10 @@ mod tests {
     fn every_placeholder_is_filled_and_escaped() {
         let html = html(EmailMode::Auto);
         assert!(!html.contains("{{") && !html.contains("color:;"));
-        assert!(html.contains("Hi &lt;ana&gt;") && html.contains("Docs &amp; Co") && html.contains("123456"));
+        assert!(
+            html.contains("Hi &lt;ana&gt;")
+                && html.contains("Docs &amp; Co")
+                && html.contains("123456")
+        );
     }
 }

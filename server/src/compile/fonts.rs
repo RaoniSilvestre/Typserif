@@ -45,6 +45,12 @@ pub fn shared_book() -> &'static LazyHash<FontBook> {
 }
 
 pub fn is_font_data(data: &[u8]) -> bool {
-    let has_font_signature = matches!(data.get(..4), Some(b"\x00\x01\x00\x00" | b"OTTO" | b"true" | b"ttcf"));
-    has_font_signature && Font::iter(typst::foundations::Bytes::new(data.to_vec())).next().is_some()
+    let has_font_signature = matches!(
+        data.get(..4),
+        Some(b"\x00\x01\x00\x00" | b"OTTO" | b"true" | b"ttcf")
+    );
+    has_font_signature
+        && Font::iter(typst::foundations::Bytes::new(data.to_vec()))
+            .next()
+            .is_some()
 }

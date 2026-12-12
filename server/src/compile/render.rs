@@ -1,10 +1,13 @@
 use std::collections::HashMap;
 use std::time::Instant;
 
-use crate::compile::compiler::{run_blocking, JobError, ClickTarget, CompileFailure, PageOutput, PagePoint, ProjectInput, TypstCompiler};
+use crate::compile::compiler::{
+    ClickTarget, CompileFailure, JobError, PageOutput, PagePoint, ProjectInput, TypstCompiler,
+    run_blocking,
+};
+use crate::compile::latex::preview::{PageChoice, chosen_page_input, pdf_page_count, source_stats};
 use crate::compile::latex::{self, is_latex_path};
-use crate::compile::latex::preview::{chosen_page_input, pdf_page_count, source_stats, PageChoice};
-use crate::compile::tectonic::{compile_to_pdf, LatexError};
+use crate::compile::tectonic::{LatexError, compile_to_pdf};
 use crate::metrics::{self, Metric};
 
 pub use crate::compile::compiler::Preview;
@@ -19,7 +22,9 @@ pub struct LatexProblem {
 impl LatexProblem {
     pub fn located_message(&self, entrypoint: &str) -> String {
         match (&self.file, self.line) {
-            (Some(file), Some(line)) if file != entrypoint => format!("{file}, line {line}: {}", self.message),
+            (Some(file), Some(line)) if file != entrypoint => {
+                format!("{file}, line {line}: {}", self.message)
+            }
             (_, Some(line)) => format!("Line {line}: {}", self.message),
             _ => self.message.clone(),
         }
@@ -28,7 +33,10 @@ impl LatexProblem {
 
 pub enum RenderFailure {
     Typst(CompileFailure),
-    Latex { entrypoint: String, problems: Vec<LatexProblem> },
+    Latex {
+        entrypoint: String,
+        problems: Vec<LatexProblem>,
+    },
     Unsupported(String),
     LatexTurnedOff,
     Stopped,
@@ -53,10 +61,17 @@ fn locate(errors: Vec<LatexError>, files: &HashMap<String, Vec<u8>>) -> Vec<Late
         .into_iter()
         .map(|error| {
             let range = match (&error.file, error.line) {
-                (Some(file), Some(line)) => files.get(file).and_then(|bytes| line_range(&String::from_utf8_lossy(bytes), line)),
+                (Some(file), Some(line)) => files
+                    .get(file)
+                    .and_then(|bytes| line_range(&String::from_utf8_lossy(bytes), line)),
                 _ => None,
             };
-            LatexProblem { message: error.message, file: error.file, line: error.line, range }
+            LatexProblem {
+                message: error.message,
+                file: error.file,
+                line: error.line,
+                range,
+            }
         })
         .collect()
 }
@@ -69,22 +84,30 @@ pub async fn latex_pdf(input: &ProjectInput) -> Result<Vec<u8>, RenderFailure> {
     if !latex::policy::is_enabled() {
         return Err(RenderFailure::LatexTurnedOff);
     }
-    compile_to_pdf(&input.entrypoint, input.files.clone()).await.map_err(|errors| RenderFailure::Latex {
-        entrypoint: input.entrypoint.clone(),
-        problems: locate(errors, &input.files),
-    })
+    compile_to_pdf(&input.entrypoint, input.files.clone())
+        .await
+        .map_err(|errors| RenderFailure::Latex {
+            entrypoint: input.entrypoint.clone(),
+            problems: locate(errors, &input.files),
+        })
 }
 
 fn general_latex_failure(input: &ProjectInput, message: String) -> RenderFailure {
     RenderFailure::Latex {
         entrypoint: input.entrypoint.clone(),
-        problems: vec![LatexProblem { message, file: None, line: None, range: None }],
+        problems: vec![LatexProblem {
+            message,
+            file: None,
+            line: None,
+            range: None,
+        }],
     }
 }
 
 async fn latex_pages(input: &ProjectInput) -> Result<ProjectInput, RenderFailure> {
     let pdf = latex_pdf(input).await?;
-    chosen_page_input(pdf, PageChoice::All, 1.0).map_err(|message| general_latex_failure(input, message))
+    chosen_page_input(pdf, PageChoice::All, 1.0)
+        .map_err(|message| general_latex_failure(input, message))
 }
 
 pub struct PageImage {
@@ -94,12 +117,17 @@ pub struct PageImage {
 
 impl Default for PageImage {
     fn default() -> Self {
-        PageImage { page: 1, scale: 1.0 }
+        PageImage {
+            page: 1,
+            scale: 1.0,
+        }
     }
 }
 
 fn missing_page(page: usize, pages: usize) -> RenderFailure {
-    RenderFailure::Unsupported(format!("Page {page} does not exist. The document has {pages} page(s)."))
+    RenderFailure::Unsupported(format!(
+        "Page {page} does not exist. The document has {pages} page(s)."
+    ))
 }
 
 fn chosen_page<T>(output: PageOutput<T>, page: usize) -> Result<T, RenderFailure> {
@@ -114,7 +142,10 @@ pub async fn png_page(input: ProjectInput, image: PageImage) -> Result<Vec<u8>, 
         return latex_png(input, image).await;
     }
     let PageImage { page, scale } = image;
-    let output = typst_job(input, move |compiler, input| compiler.export_png_page(input, page, scale)).await?;
+    let output = typst_job(input, move |compiler, input| {
+        compiler.export_png_page(input, page, scale)
+    })
+    .await?;
     chosen_page(output, page)
 }
 
@@ -123,7 +154,10 @@ pub async fn svg_page(input: ProjectInput, image: PageImage) -> Result<String, R
         return latex_svg(input, image).await;
     }
     let page = image.page;
-    let output = typst_job(input, move |compiler, input| compiler.export_svg_page(input, page)).await?;
+    let output = typst_job(input, move |compiler, input| {
+        compiler.export_svg_page(input, page)
+    })
+    .await?;
     chosen_page(output, page)
 }
 
@@ -134,9 +168,13 @@ pub async fn page_count(input: ProjectInput) -> Result<usize, RenderFailure> {
     typst_job(input, |compiler, input| compiler.page_count(input)).await
 }
 
-async fn latex_image_input(input: &ProjectInput, image: &PageImage) -> Result<ProjectInput, RenderFailure> {
+async fn latex_image_input(
+    input: &ProjectInput,
+    image: &PageImage,
+) -> Result<ProjectInput, RenderFailure> {
     let pdf = latex_pdf(input).await?;
-    chosen_page_input(pdf, PageChoice::One(image.page), image.scale).map_err(RenderFailure::Unsupported)
+    chosen_page_input(pdf, PageChoice::One(image.page), image.scale)
+        .map_err(RenderFailure::Unsupported)
 }
 
 async fn latex_png(input: ProjectInput, image: PageImage) -> Result<Vec<u8>, RenderFailure> {
@@ -146,7 +184,10 @@ async fn latex_png(input: ProjectInput, image: PageImage) -> Result<Vec<u8>, Ren
 
 async fn latex_svg(input: ProjectInput, image: PageImage) -> Result<String, RenderFailure> {
     let pages = latex_image_input(&input, &image).await?;
-    latex_page_job(pages, |compiler, pages| compiler.compile_svg(pages).map(|preview| preview.thumbnail)).await
+    latex_page_job(pages, |compiler, pages| {
+        compiler.compile_svg(pages).map(|preview| preview.thumbnail)
+    })
+    .await
 }
 
 async fn latex_page_count(input: ProjectInput) -> Result<usize, RenderFailure> {
@@ -154,9 +195,14 @@ async fn latex_page_count(input: ProjectInput) -> Result<usize, RenderFailure> {
     pdf_page_count(&pdf).map_err(|message| general_latex_failure(&input, message))
 }
 
-type TypstWork<T> = Box<dyn FnOnce(&TypstCompiler, ProjectInput) -> Result<T, CompileFailure> + Send + 'static>;
+type TypstWork<T> =
+    Box<dyn FnOnce(&TypstCompiler, ProjectInput) -> Result<T, CompileFailure> + Send + 'static>;
 
-async fn run_typst<T: Send + 'static>(input: ProjectInput, job: TypstWork<T>, timed: bool) -> Result<T, RenderFailure> {
+async fn run_typst<T: Send + 'static>(
+    input: ProjectInput,
+    job: TypstWork<T>,
+    timed: bool,
+) -> Result<T, RenderFailure> {
     let outcome = run_blocking(move |compiler| {
         let started = Instant::now();
         let result = job(compiler, input);
@@ -201,7 +247,12 @@ pub async fn preview(input: ProjectInput) -> Result<Preview, RenderFailure> {
     let pages = latex_pages(&input).await?;
     let preview = latex_page_job(pages, |compiler, pages| compiler.compile_svg(pages)).await?;
     let stats = source_stats(&input.entrypoint, &input.files, preview.svgs.len());
-    Ok(Preview { stats, notes: None, outside_dependencies: None, ..preview })
+    Ok(Preview {
+        stats,
+        notes: None,
+        outside_dependencies: None,
+        ..preview
+    })
 }
 
 pub async fn pdf(input: ProjectInput) -> Result<Vec<u8>, RenderFailure> {
@@ -220,7 +271,11 @@ pub async fn png(input: ProjectInput) -> Result<Vec<u8>, RenderFailure> {
 }
 
 pub async fn svg(input: ProjectInput) -> Result<String, RenderFailure> {
-    let job = |compiler: &TypstCompiler, input| compiler.compile_svg(input).map(|preview| preview.svgs.join("\n"));
+    let job = |compiler: &TypstCompiler, input| {
+        compiler
+            .compile_svg(input)
+            .map(|preview| preview.svgs.join("\n"))
+    };
     if is_latex(&input) {
         return latex_page_job(latex_pages(&input).await?, job).await;
     }
@@ -229,7 +284,9 @@ pub async fn svg(input: ProjectInput) -> Result<String, RenderFailure> {
 
 pub async fn html(input: ProjectInput) -> Result<String, RenderFailure> {
     if is_latex(&input) {
-        return Err(RenderFailure::Unsupported("HTML export is not available for LaTeX documents.".to_string()));
+        return Err(RenderFailure::Unsupported(
+            "HTML export is not available for LaTeX documents.".to_string(),
+        ));
     }
     typst_job(input, |compiler, input| compiler.export_html(input)).await
 }
@@ -238,12 +295,17 @@ pub async fn cursor_positions(input: ProjectInput, path: String, offset: usize) 
     if is_latex(&input) {
         return Vec::new();
     }
-    run_blocking(move |compiler| compiler.cursor_positions(input, &path, offset)).await.unwrap_or_default()
+    run_blocking(move |compiler| compiler.cursor_positions(input, &path, offset))
+        .await
+        .unwrap_or_default()
 }
 
 pub async fn click_target(input: ProjectInput, page: usize, x: f64, y: f64) -> Option<ClickTarget> {
     if is_latex(&input) {
         return None;
     }
-    run_blocking(move |compiler| compiler.click_target(input, page, x, y)).await.ok().flatten()
+    run_blocking(move |compiler| compiler.click_target(input, page, x, y))
+        .await
+        .ok()
+        .flatten()
 }

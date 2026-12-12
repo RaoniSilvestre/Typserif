@@ -1,4 +1,3 @@
-
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::Write;
@@ -9,7 +8,7 @@ use std::time::SystemTime;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::compile::compiler::{env_usize, DocumentStats, ProjectInput};
+use crate::compile::compiler::{DocumentStats, ProjectInput, env_usize};
 use crate::compile::speaker_notes::Note;
 use crate::compile::world::TodayAnswer;
 use crate::security::hashing::to_hex;
@@ -101,14 +100,21 @@ fn open_store() -> Option<Store> {
         return None;
     }
     let dir = default_dir();
-    if let Err(error) = fs::create_dir_all(dir.join("entries")).and_then(|_| fs::create_dir_all(dir.join("pages"))) {
-        tracing::warn!("Preview store: cannot use {}: {error}; previews are not kept", dir.display());
+    if let Err(error) =
+        fs::create_dir_all(dir.join("entries")).and_then(|_| fs::create_dir_all(dir.join("pages")))
+    {
+        tracing::warn!(
+            "Preview store: cannot use {}: {error}; previews are not kept",
+            dir.display()
+        );
         return None;
     }
     let build = match std::env::current_exe().and_then(|exe| file_sha256(&exe)) {
         Ok(hash) => hash,
         Err(error) => {
-            tracing::warn!("Preview store: cannot identify the server binary ({error}); previews are not kept");
+            tracing::warn!(
+                "Preview store: cannot identify the server binary ({error}); previews are not kept"
+            );
             return None;
         }
     };
@@ -183,7 +189,14 @@ pub fn load(key: &str) -> Option<StoredPreview> {
     }
 }
 
-pub fn save(key: &str, target: &str, svgs: &[String], stats: &DocumentStats, notes: &Option<Vec<Option<Note>>>, today: Vec<TodayAnswer>) {
+pub fn save(
+    key: &str,
+    target: &str,
+    svgs: &[String],
+    stats: &DocumentStats,
+    notes: &Option<Vec<Option<Note>>>,
+    today: Vec<TodayAnswer>,
+) {
     let Some(store) = store() else {
         return;
     };
@@ -221,11 +234,15 @@ impl Store {
     }
 
     fn page_path(&self, hash: &str) -> PathBuf {
-        self.dir.join("pages").join(&hash[..2]).join(format!("{hash}.svg"))
+        self.dir
+            .join("pages")
+            .join(&hash[..2])
+            .join(format!("{hash}.svg"))
     }
 
     fn read(&self, key: &str, pages: &[PageRef]) -> Option<StoredPreview> {
-        let manifest: Manifest = serde_json::from_slice(&fs::read(self.entry_path(key)).ok()?).ok()?;
+        let manifest: Manifest =
+            serde_json::from_slice(&fs::read(self.entry_path(key)).ok()?).ok()?;
         if manifest.format != FORMAT || manifest.build != self.build || manifest.key != key {
             return None;
         }
@@ -235,12 +252,18 @@ impl Store {
         let mut svgs = Vec::with_capacity(pages.len());
         for page in pages {
             let bytes = fs::read(self.page_path(&page.hash)).ok()?;
-            if bytes.len() as u64 != page.len || to_hex(Sha256::digest(&bytes).as_slice()) != page.hash {
+            if bytes.len() as u64 != page.len
+                || to_hex(Sha256::digest(&bytes).as_slice()) != page.hash
+            {
                 return None;
             }
             svgs.push(String::from_utf8(bytes).ok()?);
         }
-        Some(StoredPreview { svgs, stats: manifest.stats, notes: manifest.notes })
+        Some(StoredPreview {
+            svgs,
+            stats: manifest.stats,
+            notes: manifest.notes,
+        })
     }
 
     fn touch(&self, key: &str) {
@@ -255,10 +278,21 @@ impl Store {
         }
     }
 
-    fn save(&self, key: &str, target: &str, svgs: &[String], stats: &DocumentStats, notes: &Option<Vec<Option<Note>>>, today: Vec<TodayAnswer>) -> std::io::Result<()> {
+    fn save(
+        &self,
+        key: &str,
+        target: &str,
+        svgs: &[String],
+        stats: &DocumentStats,
+        notes: &Option<Vec<Option<Note>>>,
+        today: Vec<TodayAnswer>,
+    ) -> std::io::Result<()> {
         let pages: Vec<PageRef> = svgs
             .iter()
-            .map(|svg| PageRef { hash: to_hex(Sha256::digest(svg.as_bytes()).as_slice()), len: svg.len() as u64 })
+            .map(|svg| PageRef {
+                hash: to_hex(Sha256::digest(svg.as_bytes()).as_slice()),
+                len: svg.len() as u64,
+            })
             .collect();
         let manifest = Manifest {
             format: FORMAT,
@@ -274,12 +308,18 @@ impl Store {
 
         let missing_pages: Vec<usize> = {
             let index = self.lock_index()?;
-            if index.entries.get(key).is_some_and(|entry| entry.target == target) {
+            if index
+                .entries
+                .get(key)
+                .is_some_and(|entry| entry.target == target)
+            {
                 drop(index);
                 self.touch(key);
                 return Ok(());
             }
-            (0..pages.len()).filter(|&position| !index.pages.contains_key(&pages[position].hash)).collect()
+            (0..pages.len())
+                .filter(|&position| !index.pages.contains_key(&pages[position].hash))
+                .collect()
         };
         for &position in &missing_pages {
             self.write_page(&pages[position].hash, &svgs[position])?;
@@ -294,7 +334,12 @@ impl Store {
         write_atomically(&self.entry_path(key), &manifest_bytes)?;
 
         let replaced = index.entries.remove(key);
-        let entry = Entry { target: target.to_string(), pages, manifest_len: manifest_bytes.len() as u64, last_used: SystemTime::now() };
+        let entry = Entry {
+            target: target.to_string(),
+            pages,
+            manifest_len: manifest_bytes.len() as u64,
+            last_used: SystemTime::now(),
+        };
         Self::add_entry(&mut index, key.to_string(), entry);
         if let Some(replaced) = replaced {
             self.release(&mut index, &replaced);
@@ -315,7 +360,9 @@ impl Store {
     }
 
     fn lock_index(&self) -> std::io::Result<std::sync::MutexGuard<'_, Index>> {
-        self.index.lock().map_err(|_| std::io::Error::other("preview index poisoned"))
+        self.index
+            .lock()
+            .map_err(|_| std::io::Error::other("preview index poisoned"))
     }
 
     fn write_page(&self, hash: &str, svg: &str) -> std::io::Result<()> {
@@ -338,7 +385,12 @@ impl Store {
         let Ok(mut index) = self.index.lock() else {
             return;
         };
-        let keys: Vec<String> = index.entries.iter().filter(|(_, entry)| entry.target == target).map(|(key, _)| key.clone()).collect();
+        let keys: Vec<String> = index
+            .entries
+            .iter()
+            .filter(|(_, entry)| entry.target == target)
+            .map(|(key, _)| key.clone())
+            .collect();
         for key in keys {
             self.remove_entry(&mut index, &key);
         }
@@ -347,7 +399,10 @@ impl Store {
     fn add_entry(index: &mut Index, key: String, entry: Entry) {
         index.total_bytes += entry.manifest_len;
         for page in &entry.pages {
-            let slot = index.pages.entry(page.hash.clone()).or_insert((page.len, 0));
+            let slot = index
+                .pages
+                .entry(page.hash.clone())
+                .or_insert((page.len, 0));
             if slot.1 == 0 {
                 index.total_bytes += page.len;
             }
@@ -383,7 +438,11 @@ impl Store {
         if index.total_bytes <= self.max_bytes {
             return;
         }
-        let mut by_age: Vec<(String, SystemTime)> = index.entries.iter().map(|(key, entry)| (key.clone(), entry.last_used)).collect();
+        let mut by_age: Vec<(String, SystemTime)> = index
+            .entries
+            .iter()
+            .map(|(key, entry)| (key.clone(), entry.last_used))
+            .collect();
         by_age.sort_by_key(|(_, used)| *used);
         for (key, _) in by_age {
             if index.total_bytes <= self.max_bytes {
@@ -411,11 +470,27 @@ impl Store {
                     let _ = fs::remove_file(&path);
                     continue;
                 };
-                let manifest = fs::read(&path).ok().and_then(|bytes| serde_json::from_slice::<Manifest>(&bytes).ok().map(|m| (m, bytes.len())));
+                let manifest = fs::read(&path).ok().and_then(|bytes| {
+                    serde_json::from_slice::<Manifest>(&bytes)
+                        .ok()
+                        .map(|m| (m, bytes.len()))
+                });
                 match manifest {
-                    Some((manifest, len)) if manifest.format == FORMAT && manifest.build == self.build && manifest.key == key => {
-                        let last_used = item.metadata().and_then(|meta| meta.modified()).unwrap_or(SystemTime::UNIX_EPOCH);
-                        let entry = Entry { target: manifest.target, pages: manifest.pages, manifest_len: len as u64, last_used };
+                    Some((manifest, len))
+                        if manifest.format == FORMAT
+                            && manifest.build == self.build
+                            && manifest.key == key =>
+                    {
+                        let last_used = item
+                            .metadata()
+                            .and_then(|meta| meta.modified())
+                            .unwrap_or(SystemTime::UNIX_EPOCH);
+                        let entry = Entry {
+                            target: manifest.target,
+                            pages: manifest.pages,
+                            manifest_len: len as u64,
+                            last_used,
+                        };
                         Self::add_entry(&mut index, key, entry);
                     }
                     _ => {
@@ -433,8 +508,12 @@ impl Store {
                 };
                 for item in listing.flatten() {
                     let name = item.file_name().to_string_lossy().to_string();
-                    let known = name.strip_suffix(".svg").and_then(|hash| index.pages.get(hash));
-                    let complete = known.is_some_and(|(len, _)| item.metadata().is_ok_and(|meta| meta.len() == *len));
+                    let known = name
+                        .strip_suffix(".svg")
+                        .and_then(|hash| index.pages.get(hash));
+                    let complete = known.is_some_and(|(len, _)| {
+                        item.metadata().is_ok_and(|meta| meta.len() == *len)
+                    });
                     if !complete {
                         let _ = fs::remove_file(item.path());
                     }
@@ -442,7 +521,11 @@ impl Store {
             }
         }
         for (key, entry) in &index.entries {
-            if entry.pages.iter().any(|page| !self.page_path(&page.hash).is_file()) {
+            if entry
+                .pages
+                .iter()
+                .any(|page| !self.page_path(&page.hash).is_file())
+            {
                 missing.push(key.clone());
             }
         }
@@ -457,7 +540,11 @@ impl Store {
             index.total_bytes / 1_000_000,
             self.max_bytes / 1_000_000,
             self.dir.display(),
-            if dropped > 0 { format!(", {dropped} stale ones dropped") } else { String::new() }
+            if dropped > 0 {
+                format!(", {dropped} stale ones dropped")
+            } else {
+                String::new()
+            }
         );
         if let Ok(mut current) = self.index.lock() {
             *current = index;

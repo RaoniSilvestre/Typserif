@@ -1,16 +1,29 @@
 use std::collections::BTreeMap;
 
-use super::cache::CachedFont;
 use super::COMPILE_FOLDER;
+use super::cache::CachedFont;
 
 const REGULAR_WEIGHT: i64 = 400;
 const BOLD_WEIGHT: i64 = 700;
 const LOWEST_BOLD_WEIGHT: i64 = 600;
 const UNSAFE_NAME_CHARACTERS: [char; 8] = ['{', '}', '\\', '%', '#', '$', '/', ','];
 
-const SERIES_BY_WEIGHT: [(i64, &str); 7] = [(100, "ul"), (200, "el"), (300, "l"), (500, "mb"), (600, "sb"), (800, "eb"), (900, "ub")];
+const SERIES_BY_WEIGHT: [(i64, &str); 7] = [
+    (100, "ul"),
+    (200, "el"),
+    (300, "l"),
+    (500, "mb"),
+    (600, "sb"),
+    (800, "eb"),
+    (900, "ub"),
+];
 
-fn closest<'a>(fonts: &[&'a CachedFont], italic: bool, target: i64, lowest: i64) -> Option<&'a CachedFont> {
+fn closest<'a>(
+    fonts: &[&'a CachedFont],
+    italic: bool,
+    target: i64,
+    lowest: i64,
+) -> Option<&'a CachedFont> {
     fonts
         .iter()
         .filter(|font| font.is_italic() == italic && font.weight >= lowest)
@@ -19,11 +32,16 @@ fn closest<'a>(fonts: &[&'a CachedFont], italic: bool, target: i64, lowest: i64)
 }
 
 fn family_fontspec(family: &str, fonts: &[&CachedFont]) -> Option<String> {
-    let upright = closest(fonts, false, REGULAR_WEIGHT, 0).or_else(|| closest(fonts, true, REGULAR_WEIGHT, 0))?;
-    let mut features = vec![format!("Path = {COMPILE_FOLDER}"), format!("UprightFont = {}", upright.compile_file_name())];
+    let upright = closest(fonts, false, REGULAR_WEIGHT, 0)
+        .or_else(|| closest(fonts, true, REGULAR_WEIGHT, 0))?;
+    let mut features = vec![
+        format!("Path = {COMPILE_FOLDER}"),
+        format!("UprightFont = {}", upright.compile_file_name()),
+    ];
 
     let bold = closest(fonts, false, BOLD_WEIGHT, LOWEST_BOLD_WEIGHT);
-    let italic = closest(fonts, true, REGULAR_WEIGHT, 0).filter(|font| font.weight < LOWEST_BOLD_WEIGHT);
+    let italic =
+        closest(fonts, true, REGULAR_WEIGHT, 0).filter(|font| font.weight < LOWEST_BOLD_WEIGHT);
     let bold_italic = closest(fonts, true, BOLD_WEIGHT, LOWEST_BOLD_WEIGHT);
     if let Some(font) = bold {
         features.push(format!("BoldFont = {}", font.compile_file_name()));
@@ -37,8 +55,14 @@ fn family_fontspec(family: &str, fonts: &[&CachedFont]) -> Option<String> {
 
     for (weight, series) in SERIES_BY_WEIGHT {
         for (italic, shape) in [(false, "n"), (true, "it")] {
-            if let Some(font) = fonts.iter().find(|font| font.weight == weight && font.is_italic() == italic) {
-                features.push(format!("FontFace = {{{series}}}{{{shape}}}{{Font = {}}}", font.compile_file_name()));
+            if let Some(font) = fonts
+                .iter()
+                .find(|font| font.weight == weight && font.is_italic() == italic)
+            {
+                features.push(format!(
+                    "FontFace = {{{series}}}{{{shape}}}{{Font = {}}}",
+                    font.compile_file_name()
+                ));
             }
         }
     }
@@ -48,7 +72,10 @@ fn family_fontspec(family: &str, fonts: &[&CachedFont]) -> Option<String> {
 }
 
 fn fontspec_names(family: &str) -> Vec<String> {
-    let without_spaces: String = family.chars().filter(|character| !character.is_whitespace()).collect();
+    let without_spaces: String = family
+        .chars()
+        .filter(|character| !character.is_whitespace())
+        .collect();
     let mut names = vec![format!("{family}.fontspec")];
     if without_spaces != family {
         names.push(format!("{without_spaces}.fontspec"));
@@ -59,14 +86,19 @@ fn fontspec_names(family: &str) -> Vec<String> {
 pub fn fontspec_files(fonts: &[CachedFont]) -> Vec<(String, String)> {
     let mut by_family: BTreeMap<&str, Vec<&CachedFont>> = BTreeMap::new();
     for font in fonts {
-        by_family.entry(font.family.as_str()).or_default().push(font);
+        by_family
+            .entry(font.family.as_str())
+            .or_default()
+            .push(font);
     }
     let mut files = Vec::new();
     for (family, family_fonts) in by_family {
         if family.trim().is_empty() || family.contains(UNSAFE_NAME_CHARACTERS) {
             continue;
         }
-        let Some(contents) = family_fontspec(family, &family_fonts) else { continue };
+        let Some(contents) = family_fontspec(family, &family_fonts) else {
+            continue;
+        };
         for name in fontspec_names(family) {
             files.push((name, contents.clone()));
         }

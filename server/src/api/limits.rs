@@ -1,13 +1,13 @@
 use axum::{
+    Json,
     extract::{Path, State},
     http::StatusCode,
-    Json,
 };
 use axum_extra::extract::cookie::SignedCookieJar;
 use serde::{Deserialize, Serialize};
 
-use crate::admin::users::require_admin;
 use crate::AppState;
+use crate::admin::users::require_admin;
 use crate::db::sql;
 
 const ENABLED_KEY: &str = "api.enabled";
@@ -29,7 +29,12 @@ pub struct ApiLimits {
 
 impl Default for ApiLimits {
     fn default() -> Self {
-        Self { api_enabled: true, rate_limit: 60, max_keys: 10, daily_quota: 0 }
+        Self {
+            api_enabled: true,
+            rate_limit: 60,
+            max_keys: 10,
+            daily_quota: 0,
+        }
     }
 }
 
@@ -43,7 +48,10 @@ pub struct ApiLimitOverrides {
 
 impl ApiLimitOverrides {
     fn is_empty(&self) -> bool {
-        self.api_enabled.is_none() && self.rate_limit.is_none() && self.max_keys.is_none() && self.daily_quota.is_none()
+        self.api_enabled.is_none()
+            && self.rate_limit.is_none()
+            && self.max_keys.is_none()
+            && self.daily_quota.is_none()
     }
 
     fn apply_to(&self, defaults: ApiLimits) -> ApiLimits {
@@ -102,7 +110,11 @@ fn validate(name: &str, value: Option<i64>, minimum: i64, maximum: i64) -> Resul
     }
 }
 
-fn validate_limits(rate_limit: Option<i64>, max_keys: Option<i64>, daily_quota: Option<i64>) -> Result<(), ApiError> {
+fn validate_limits(
+    rate_limit: Option<i64>,
+    max_keys: Option<i64>,
+    daily_quota: Option<i64>,
+) -> Result<(), ApiError> {
     validate("Rate limit", rate_limit, 1, MAX_RATE_LIMIT)?;
     validate("Maximum keys", max_keys, 0, MAX_KEYS_LIMIT)?;
     validate("Daily quota", daily_quota, 0, MAX_DAILY_QUOTA)
@@ -152,11 +164,11 @@ pub async fn effective_limits(state: &AppState, user_id: &str) -> ApiLimits {
 }
 
 pub async fn requests_today(state: &AppState, user_id: &str) -> i64 {
-    sqlx::query_as::<_, (i64,)>(
-        sql("SELECT CAST(COALESCE(SUM(daily_usage.count), 0) AS BIGINT) FROM api_key_usage daily_usage \
+    sqlx::query_as::<_, (i64,)>(sql(
+        "SELECT CAST(COALESCE(SUM(daily_usage.count), 0) AS BIGINT) FROM api_key_usage daily_usage \
          INNER JOIN api_keys k ON k.id = daily_usage.key_id \
-         WHERE k.user_id = $1 AND daily_usage.date = $2")
-    )
+         WHERE k.user_id = $1 AND daily_usage.date = $2",
+    ))
     .bind(user_id)
     .bind(today())
     .fetch_one(&state.db)
@@ -197,9 +209,20 @@ pub async fn overview(
     require_admin(&state, &jar).await?;
     let defaults = load_defaults(&state).await;
 
-    type OverviewRow = (String, String, String, i64, Option<i64>, Option<i64>, Option<i64>, Option<i64>, i64, i64);
-    let rows: Vec<OverviewRow> = sqlx::query_as(
-        sql("SELECT u.id, u.username, COALESCE(u.email, ''), u.is_admin, \
+    type OverviewRow = (
+        String,
+        String,
+        String,
+        i64,
+        Option<i64>,
+        Option<i64>,
+        Option<i64>,
+        Option<i64>,
+        i64,
+        i64,
+    );
+    let rows: Vec<OverviewRow> = sqlx::query_as(sql(
+        "SELECT u.id, u.username, COALESCE(u.email, ''), u.is_admin, \
                 l.api_enabled, l.rate_limit, l.max_keys, l.daily_quota, \
                 CAST((SELECT COUNT(*) FROM api_keys k WHERE k.user_id = u.id) AS BIGINT), \
                 CAST((SELECT COALESCE(SUM(daily_usage.count), 0) FROM api_key_usage daily_usage \
@@ -207,8 +230,8 @@ pub async fn overview(
                       WHERE k.user_id = u.id AND daily_usage.date = $1) AS BIGINT) \
          FROM users u LEFT JOIN user_api_limits l ON l.user_id = u.id \
          WHERE u.account_kind = 'user' \
-         ORDER BY u.username ASC")
-    )
+         ORDER BY u.username ASC",
+    ))
     .bind(today())
     .fetch_all(&state.db)
     .await
@@ -216,24 +239,37 @@ pub async fn overview(
 
     let users = rows
         .into_iter()
-        .map(|(user_id, username, email, is_admin, api_enabled, rate_limit, max_keys, daily_quota, key_count, requests_today)| {
-            let overrides = ApiLimitOverrides {
-                api_enabled: api_enabled.map(|value| value != 0),
-                rate_limit,
-                max_keys,
-                daily_quota,
-            };
-            UserApiAccess {
+        .map(
+            |(
                 user_id,
                 username,
                 email,
-                is_admin: is_admin != 0,
-                effective: overrides.apply_to(defaults),
-                overrides,
+                is_admin,
+                api_enabled,
+                rate_limit,
+                max_keys,
+                daily_quota,
                 key_count,
                 requests_today,
-            }
-        })
+            )| {
+                let overrides = ApiLimitOverrides {
+                    api_enabled: api_enabled.map(|value| value != 0),
+                    rate_limit,
+                    max_keys,
+                    daily_quota,
+                };
+                UserApiAccess {
+                    user_id,
+                    username,
+                    email,
+                    is_admin: is_admin != 0,
+                    effective: overrides.apply_to(defaults),
+                    overrides,
+                    key_count,
+                    requests_today,
+                }
+            },
+        )
         .collect();
 
     Ok(Json(ApiAccessOverview { defaults, users }))
@@ -246,7 +282,11 @@ pub async fn update_defaults(
     Json(payload): Json<ApiLimits>,
 ) -> Result<Json<ApiLimits>, ApiError> {
     let admin_id = require_admin(&state, &jar).await?;
-    validate_limits(Some(payload.rate_limit), Some(payload.max_keys), Some(payload.daily_quota))?;
+    validate_limits(
+        Some(payload.rate_limit),
+        Some(payload.max_keys),
+        Some(payload.daily_quota),
+    )?;
 
     let entries = [
         (ENABLED_KEY, payload.api_enabled.to_string()),
@@ -255,9 +295,22 @@ pub async fn update_defaults(
         (DAILY_QUOTA_KEY, payload.daily_quota.to_string()),
     ];
 
-    crate::admin::site_settings::save_settings(&state, &entries).await.map_err(internal_error)?;
+    crate::admin::site_settings::save_settings(&state, &entries)
+        .await
+        .map_err(internal_error)?;
 
-    crate::admin::audit::record(&state, &admin_id, &client, "settings.api_defaults", "", &format!("enabled {}, rate limit {}, max keys {}, daily quota {}", payload.api_enabled, payload.rate_limit, payload.max_keys, payload.daily_quota)).await;
+    crate::admin::audit::record(
+        &state,
+        &admin_id,
+        &client,
+        "settings.api_defaults",
+        "",
+        &format!(
+            "enabled {}, rate limit {}, max keys {}, daily quota {}",
+            payload.api_enabled, payload.rate_limit, payload.max_keys, payload.daily_quota
+        ),
+    )
+    .await;
 
     Ok(Json(payload))
 }
@@ -305,7 +358,15 @@ pub async fn update_user_limits(
         .map_err(internal_error)?;
     }
 
-    crate::admin::audit::record(&state, &admin_id, &client, "api.user_limits", &user_id, &format!("{:?}", payload)).await;
+    crate::admin::audit::record(
+        &state,
+        &admin_id,
+        &client,
+        "api.user_limits",
+        &user_id,
+        &format!("{:?}", payload),
+    )
+    .await;
 
     Ok(Json(effective_limits(&state, &user_id).await))
 }

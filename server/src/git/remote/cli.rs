@@ -4,13 +4,13 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use axum::http::StatusCode;
-use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
+use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 
 use super::ssh::{self, SshSession};
 use super::{Author, ChangeKind, FileChange, RemoteEntry, RemoteRepo};
+use crate::git::ApiError;
 use crate::git::file_rules::MAX_FILE_BYTES;
 use crate::git::repo_settings::RepoUrl;
-use crate::git::ApiError;
 use crate::security::remote_hosts::resolve_remote_host;
 
 const INDEX_FILE_NAME: &str = "typserif-index";
@@ -38,7 +38,8 @@ fn create_cache_root() -> Result<(), ApiError> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700)).map_err(crate::http::server_errors::hidden)?;
+        std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700))
+            .map_err(crate::http::server_errors::hidden)?;
     }
     Ok(())
 }
@@ -54,8 +55,13 @@ pub fn idle_caches() -> Vec<String> {
     entries
         .flatten()
         .filter(|entry| {
-            let modified = entry.metadata().and_then(|metadata| metadata.modified()).ok();
-            modified.and_then(|time| time.elapsed().ok()).is_some_and(|age| age > UNUSED_CACHE_AGE)
+            let modified = entry
+                .metadata()
+                .and_then(|metadata| metadata.modified())
+                .ok();
+            modified
+                .and_then(|time| time.elapsed().ok())
+                .is_some_and(|age| age > UNUSED_CACHE_AGE)
         })
         .filter_map(|entry| entry.file_name().into_string().ok())
         .filter(|name| is_repository_cache(name))
@@ -72,8 +78,14 @@ pub fn remove_leftover_ssh_sessions() {
 
 pub(super) fn checked_addresses(url: &RepoUrl) -> Result<Vec<SocketAddr>, ApiError> {
     resolve_remote_host(&url.host_and_port()).map_err(|error| match error.kind() {
-        ErrorKind::PermissionDenied => (StatusCode::BAD_REQUEST, "The repository must be on a public address".to_string()),
-        _ => (StatusCode::BAD_GATEWAY, format!("Could not find the Git server {}", url.host_name())),
+        ErrorKind::PermissionDenied => (
+            StatusCode::BAD_REQUEST,
+            "The repository must be on a public address".to_string(),
+        ),
+        _ => (
+            StatusCode::BAD_GATEWAY,
+            format!("Could not find the Git server {}", url.host_name()),
+        ),
     })
 }
 
@@ -101,7 +113,10 @@ fn null_device() -> &'static str {
 fn config_entries(repo: &RemoteRepo) -> Vec<(String, String)> {
     let mut entries = vec![
         ("protocol.allow".to_string(), "never".to_string()),
-        (format!("protocol.{}.allow", repo.url.scheme), "always".to_string()),
+        (
+            format!("protocol.{}.allow", repo.url.scheme),
+            "always".to_string(),
+        ),
         ("credential.helper".to_string(), String::new()),
     ];
     if repo.url.is_ssh() {
@@ -115,7 +130,10 @@ fn config_entries(repo: &RemoteRepo) -> Vec<(String, String)> {
     if let Some(token) = &repo.token {
         let username = repo.username.as_deref().unwrap_or("git");
         let credentials = BASE64.encode(format!("{username}:{token}"));
-        entries.push(("http.extraHeader".to_string(), format!("Authorization: Basic {credentials}")));
+        entries.push((
+            "http.extraHeader".to_string(),
+            format!("Authorization: Basic {credentials}"),
+        ));
     }
     entries
 }
@@ -134,7 +152,9 @@ fn command(repo: &RemoteRepo, git_dir: Option<&Path>, access: Access) -> Command
     let mut entries = config_entries(repo);
     let is_local = matches!(access, Access::Local);
     match access {
-        Access::Network { pinned: Some(pinned) } => entries.push(("http.curloptResolve".to_string(), pinned)),
+        Access::Network {
+            pinned: Some(pinned),
+        } => entries.push(("http.curloptResolve".to_string(), pinned)),
         Access::Ssh { ssh_command } => entries.push(("core.sshCommand".to_string(), ssh_command)),
         Access::Local | Access::Network { pinned: None } => {}
     }
@@ -154,9 +174,14 @@ fn command(repo: &RemoteRepo, git_dir: Option<&Path>, access: Access) -> Command
         command.env("GIT_NO_LAZY_FETCH", "1");
     }
     for (index, (key, value)) in entries.into_iter().enumerate() {
-        command.env(format!("GIT_CONFIG_KEY_{index}"), key).env(format!("GIT_CONFIG_VALUE_{index}"), value);
+        command
+            .env(format!("GIT_CONFIG_KEY_{index}"), key)
+            .env(format!("GIT_CONFIG_VALUE_{index}"), value);
     }
-    command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
     command
 }
 
@@ -164,20 +189,45 @@ fn git(repo: &RemoteRepo, git_dir: Option<&Path>) -> Command {
     command(repo, git_dir, Access::Local)
 }
 
-fn network_git(repo: &RemoteRepo, git_dir: Option<&Path>) -> Result<(Command, Option<SshSession>), ApiError> {
+fn network_git(
+    repo: &RemoteRepo,
+    git_dir: Option<&Path>,
+) -> Result<(Command, Option<SshSession>), ApiError> {
     if !repo.url.is_ssh() {
-        return Ok((command(repo, git_dir, Access::Network { pinned: pinned_resolve(repo)? }), None));
+        return Ok((
+            command(
+                repo,
+                git_dir,
+                Access::Network {
+                    pinned: pinned_resolve(repo)?,
+                },
+            ),
+            None,
+        ));
     }
     let access = repo.ssh.as_ref().ok_or_else(ssh::missing_ssh_key)?;
     let address = checked_addresses(&repo.url)?
         .first()
         .map(SocketAddr::ip)
-        .ok_or_else(|| (StatusCode::BAD_GATEWAY, format!("Could not find the Git server {}", repo.url.host_name())))?;
+        .ok_or_else(|| {
+            (
+                StatusCode::BAD_GATEWAY,
+                format!("Could not find the Git server {}", repo.url.host_name()),
+            )
+        })?;
     create_cache_root()?;
     let alias = ssh::host_alias(&repo.url);
     let session = SshSession::create(&cache_root(), access, alias)?;
-    let ssh_command = ssh::ssh_command(&session.key_path(), &session.known_hosts_path(), alias, address);
-    Ok((command(repo, git_dir, Access::Ssh { ssh_command }), Some(session)))
+    let ssh_command = ssh::ssh_command(
+        &session.key_path(),
+        &session.known_hosts_path(),
+        alias,
+        address,
+    );
+    Ok((
+        command(repo, git_dir, Access::Ssh { ssh_command }),
+        Some(session),
+    ))
 }
 
 fn failure(stderr: &[u8], repo: &RemoteRepo) -> ApiError {
@@ -190,15 +240,38 @@ fn failure(stderr: &[u8], repo: &RemoteRepo) -> ApiError {
             return error;
         }
     }
-    if !is_ssh && mentions(&["authentication failed", "could not read username", "could not read password", "403", "401", "access denied"]) {
+    if !is_ssh
+        && mentions(&[
+            "authentication failed",
+            "could not read username",
+            "could not read password",
+            "403",
+            "401",
+            "access denied",
+        ])
+    {
         return (StatusCode::FORBIDDEN, "The Git server did not accept the access token. It needs read and write access to this repository.".to_string());
     }
     if mentions(&["non-fast-forward", "fetch first", "[rejected]"]) {
-        return (StatusCode::CONFLICT, "The repository has new commits. Pull them first.".to_string());
+        return (
+            StatusCode::CONFLICT,
+            "The repository has new commits. Pull them first.".to_string(),
+        );
     }
-    if mentions(&["couldn't find remote ref", "not found", "does not appear to be a git repository"]) {
-        let hint = if is_ssh { "The SSH key needs access to it." } else { "Private repositories need an access token." };
-        return (StatusCode::NOT_FOUND, format!("The Git server could not find the repository or branch. {hint}"));
+    if mentions(&[
+        "couldn't find remote ref",
+        "not found",
+        "does not appear to be a git repository",
+    ]) {
+        let hint = if is_ssh {
+            "The SSH key needs access to it."
+        } else {
+            "Private repositories need an access token."
+        };
+        return (
+            StatusCode::NOT_FOUND,
+            format!("The Git server could not find the repository or branch. {hint}"),
+        );
     }
     let session_dir = cache_root().join(ssh::SESSION_PREFIX).display().to_string();
     let last_line = text
@@ -206,12 +279,18 @@ fn failure(stderr: &[u8], repo: &RemoteRepo) -> ApiError {
         .rev()
         .find(|line| !line.trim().is_empty() && !line.contains(&session_dir))
         .unwrap_or("unknown error");
-    (StatusCode::BAD_GATEWAY, format!("Git failed: {}", last_line.trim()))
+    (
+        StatusCode::BAD_GATEWAY,
+        format!("Git failed: {}", last_line.trim()),
+    )
 }
 
 fn spawn_error(error: std::io::Error) -> ApiError {
     match error.kind() {
-        ErrorKind::NotFound => (StatusCode::INTERNAL_SERVER_ERROR, "Git is not installed on this server".to_string()),
+        ErrorKind::NotFound => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Git is not installed on this server".to_string(),
+        ),
         _ => crate::http::server_errors::hidden(error),
     }
 }
@@ -225,10 +304,16 @@ fn run(repo: &RemoteRepo, mut command: Command) -> Result<String, ApiError> {
     }
 }
 
-fn run_with_input(repo: &RemoteRepo, mut command: Command, input: &[u8]) -> Result<String, ApiError> {
+fn run_with_input(
+    repo: &RemoteRepo,
+    mut command: Command,
+    input: &[u8],
+) -> Result<String, ApiError> {
     let mut child = command.stdin(Stdio::piped()).spawn().map_err(spawn_error)?;
     if let Some(mut stdin) = child.stdin.take() {
-        stdin.write_all(input).map_err(crate::http::server_errors::hidden)?;
+        stdin
+            .write_all(input)
+            .map_err(crate::http::server_errors::hidden)?;
     }
     let output = child.wait_with_output().map_err(spawn_error)?;
     if output.status.success() {
@@ -249,7 +334,14 @@ fn fetch(repo: &RemoteRepo) -> Result<PathBuf, ApiError> {
         set_url.args(["remote", "set-url", "origin", repo.url.text.as_str()]);
         run(repo, set_url)?;
         let (mut fetch, _session) = network_git(repo, Some(&dir))?;
-        fetch.args(["fetch", "--depth=1", "--filter=blob:none", "--no-tags", "--update-head-ok", "origin"]);
+        fetch.args([
+            "fetch",
+            "--depth=1",
+            "--filter=blob:none",
+            "--no-tags",
+            "--update-head-ok",
+            "origin",
+        ]);
         fetch.arg(format!("+{0}:{0}", branch_ref(repo)));
         run(repo, fetch)?;
         return Ok(dir);
@@ -258,7 +350,18 @@ fn fetch(repo: &RemoteRepo) -> Result<PathBuf, ApiError> {
     let _ = std::fs::remove_dir_all(&dir);
     create_cache_root()?;
     let (mut clone, _session) = network_git(repo, None)?;
-    clone.args(["clone", "--bare", "--depth=1", "--filter=blob:none", "--single-branch", "--no-tags", "--branch", repo.branch.as_str(), "--", repo.url.text.as_str()]);
+    clone.args([
+        "clone",
+        "--bare",
+        "--depth=1",
+        "--filter=blob:none",
+        "--single-branch",
+        "--no-tags",
+        "--branch",
+        repo.branch.as_str(),
+        "--",
+        repo.url.text.as_str(),
+    ]);
     clone.arg(&dir);
     if let Err(error) = run(repo, clone) {
         let _ = std::fs::remove_dir_all(&dir);
@@ -282,14 +385,22 @@ fn dir_with_commit(repo: &RemoteRepo, commit: &str) -> Result<PathBuf, ApiError>
     if has_commit(repo, &dir, commit) {
         Ok(dir)
     } else {
-        Err((StatusCode::CONFLICT, "The repository has changed since the last sync. Pull the latest changes first.".to_string()))
+        Err((
+            StatusCode::CONFLICT,
+            "The repository has changed since the last sync. Pull the latest changes first."
+                .to_string(),
+        ))
     }
 }
 
 pub fn head(repo: &RemoteRepo) -> Result<String, ApiError> {
     let dir = fetch(repo)?;
     let mut parse = git(repo, Some(&dir));
-    parse.args(["rev-parse", "--verify", format!("{}^{{commit}}", branch_ref(repo)).as_str()]);
+    parse.args([
+        "rev-parse",
+        "--verify",
+        format!("{}^{{commit}}", branch_ref(repo)).as_str(),
+    ]);
     run(repo, parse)
 }
 
@@ -308,7 +419,11 @@ pub fn list_files(repo: &RemoteRepo, commit: &str) -> Result<Vec<RemoteEntry>, A
             let mut fields = header.split(' ');
             let (mode, kind, sha) = (fields.next()?, fields.next()?, fields.next()?);
             (kind == "blob" && mode != SYMLINK_MODE).then_some(())?;
-            Some(RemoteEntry { path: repo.relative_path(full_path)?, sha: sha.to_string(), size: None })
+            Some(RemoteEntry {
+                path: repo.relative_path(full_path)?,
+                sha: sha.to_string(),
+                size: None,
+            })
         })
         .collect())
 }
@@ -320,7 +435,17 @@ pub fn prefetch(repo: &RemoteRepo, shas: &[String]) -> Result<(), ApiError> {
     }
     for batch in shas.chunks(PREFETCH_BATCH) {
         let (mut fetch, _session) = network_git(repo, Some(&dir))?;
-        fetch.args(["-c", "fetch.negotiationAlgorithm=noop", "fetch", "origin", "--no-tags", "--no-write-fetch-head", "--recurse-submodules=no", "--filter=blob:none", "--stdin"]);
+        fetch.args([
+            "-c",
+            "fetch.negotiationAlgorithm=noop",
+            "fetch",
+            "origin",
+            "--no-tags",
+            "--no-write-fetch-head",
+            "--recurse-submodules=no",
+            "--filter=blob:none",
+            "--stdin",
+        ]);
         run_with_input(repo, fetch, batch.join("\n").as_bytes())?;
     }
     Ok(())
@@ -371,22 +496,43 @@ fn author_command(repo: &RemoteRepo, dir: &Path, author: &Author) -> Command {
     command
 }
 
-fn write_commit_tree(repo: &RemoteRepo, dir: &Path, index: &Path, base_commit: &str, changes: &[FileChange]) -> Result<String, ApiError> {
+fn write_commit_tree(
+    repo: &RemoteRepo,
+    dir: &Path,
+    index: &Path,
+    base_commit: &str,
+    changes: &[FileChange],
+) -> Result<String, ApiError> {
     let mut read_tree = git(repo, Some(dir));
-    read_tree.env("GIT_INDEX_FILE", index).args(["read-tree", base_commit]);
+    read_tree
+        .env("GIT_INDEX_FILE", index)
+        .args(["read-tree", base_commit]);
     run(repo, read_tree)?;
 
-    let lines = changes.iter().map(|change| index_line(repo, dir, change)).collect::<Result<Vec<String>, ApiError>>()?;
+    let lines = changes
+        .iter()
+        .map(|change| index_line(repo, dir, change))
+        .collect::<Result<Vec<String>, ApiError>>()?;
     let mut update_index = git(repo, Some(dir));
-    update_index.env("GIT_INDEX_FILE", index).args(["update-index", "--index-info"]);
+    update_index
+        .env("GIT_INDEX_FILE", index)
+        .args(["update-index", "--index-info"]);
     run_with_input(repo, update_index, lines.concat().as_bytes())?;
 
     let mut write_tree = git(repo, Some(dir));
-    write_tree.env("GIT_INDEX_FILE", index).args(["write-tree", "--missing-ok"]);
+    write_tree
+        .env("GIT_INDEX_FILE", index)
+        .args(["write-tree", "--missing-ok"]);
     run(repo, write_tree)
 }
 
-pub fn commit(repo: &RemoteRepo, base_commit: &str, changes: &[FileChange], message: &str, author: &Author) -> Result<String, ApiError> {
+pub fn commit(
+    repo: &RemoteRepo,
+    base_commit: &str,
+    changes: &[FileChange],
+    message: &str,
+    author: &Author,
+) -> Result<String, ApiError> {
     let dir = dir_with_commit(repo, base_commit)?;
     let index = dir.join(INDEX_FILE_NAME);
     let _ = std::fs::remove_file(&index);
@@ -399,7 +545,11 @@ pub fn commit(repo: &RemoteRepo, base_commit: &str, changes: &[FileChange], mess
     let commit = run_with_input(repo, commit_tree, message.as_bytes())?;
 
     let (mut push, _session) = network_git(repo, Some(&dir))?;
-    push.args(["push", "origin", format!("{commit}:{}", branch_ref(repo)).as_str()]);
+    push.args([
+        "push",
+        "origin",
+        format!("{commit}:{}", branch_ref(repo)).as_str(),
+    ]);
     run(repo, push)?;
 
     let mut update_ref = git(repo, Some(&dir));
@@ -423,13 +573,21 @@ mod tests {
             username: None,
             token: None,
             cache_name: "test".to_string(),
-            ssh: Some(SshAccess { private_key: "KEY\n".into(), host_key: "ssh-ed25519 AAAA".into(), key_user_name: "alice".into(), caller_is_key_user: false }),
+            ssh: Some(SshAccess {
+                private_key: "KEY\n".into(),
+                host_key: "ssh-ed25519 AAAA".into(),
+                key_user_name: "alice".into(),
+                caller_is_key_user: false,
+            }),
         }
     }
 
     #[test]
     fn maps_host_key_failures() {
-        let (status, message) = failure(b"Host key verification failed.\nfatal: Could not read from remote repository.", &ssh_repo());
+        let (status, message) = failure(
+            b"Host key verification failed.\nfatal: Could not read from remote repository.",
+            &ssh_repo(),
+        );
         assert_eq!(status, StatusCode::CONFLICT);
         assert!(message.contains("key changed"));
     }
@@ -439,19 +597,30 @@ mod tests {
         let stderr = b"git@example.com: Permission denied (publickey).";
         let (status, message) = failure(stderr, &ssh_repo());
         assert_eq!(status, StatusCode::FORBIDDEN);
-        assert!(message.contains("alice") && message.contains("switch the link to their own key") && !message.contains("access token"));
+        assert!(
+            message.contains("alice")
+                && message.contains("switch the link to their own key")
+                && !message.contains("access token")
+        );
 
         let mut own = ssh_repo();
         own.ssh.as_mut().unwrap().caller_is_key_user = true;
         let (status, message) = failure(stderr, &own);
         assert_eq!(status, StatusCode::FORBIDDEN);
-        assert_eq!(message, "The Git server did not accept your Typserif SSH key. Add it to your account on the Git server; you find it in Settings, Git.");
+        assert_eq!(
+            message,
+            "The Git server did not accept your Typserif SSH key. Add it to your account on the Git server; you find it in Settings, Git."
+        );
     }
 
     #[test]
     fn ssh_repos_send_no_http_credentials() {
         let entries = config_entries(&ssh_repo());
-        assert!(entries.iter().any(|(key, value)| key == "protocol.ssh.allow" && value == "always"));
+        assert!(
+            entries
+                .iter()
+                .any(|(key, value)| key == "protocol.ssh.allow" && value == "always")
+        );
         assert!(entries.iter().all(|(key, _)| !key.starts_with("http.")));
     }
 
@@ -462,7 +631,10 @@ mod tests {
         let (status, message) = failure(stderr.as_bytes(), &ssh_repo());
         assert_eq!(status, StatusCode::BAD_GATEWAY);
         assert!(!message.contains("ssh-abc123"), "{message}");
-        let (status, message) = failure(b"sh: 1: ssh: not found\nfatal: Could not read from remote repository.", &ssh_repo());
+        let (status, message) = failure(
+            b"sh: 1: ssh: not found\nfatal: Could not read from remote repository.",
+            &ssh_repo(),
+        );
         assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
         assert!(message.contains("SSH is not installed"));
     }

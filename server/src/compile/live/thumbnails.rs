@@ -2,8 +2,8 @@ use std::time::Duration;
 
 use tokio::time::Instant;
 
-use crate::compile::handlers::{save_thumbnail, ThumbnailTarget};
 use crate::AppState;
+use crate::compile::handlers::{ThumbnailTarget, save_thumbnail};
 
 const THUMBNAIL_INTERVAL: Duration = Duration::from_secs(30);
 
@@ -30,7 +30,10 @@ impl ThumbnailSaver {
 
     pub fn due(&self) -> Option<Instant> {
         self.pending.as_ref()?;
-        Some(self.saved_at.map_or_else(Instant::now, |saved_at| saved_at + THUMBNAIL_INTERVAL))
+        Some(
+            self.saved_at
+                .map_or_else(Instant::now, |saved_at| saved_at + THUMBNAIL_INTERVAL),
+        )
     }
 
     pub async fn save(&mut self, state: &AppState) {

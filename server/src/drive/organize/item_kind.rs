@@ -1,8 +1,8 @@
 use axum::http::StatusCode;
 
-use crate::db::sql;
-use crate::sharing::members::{has_access, ShareKind};
 use crate::AppState;
+use crate::db::sql;
+use crate::sharing::members::{ShareKind, has_access};
 
 type ApiError = (StatusCode, String);
 
@@ -48,8 +48,18 @@ async fn can_open_file(state: &AppState, file_id: &str, user_id: &str) -> bool {
         return false;
     };
     owner_id == user_id
-        || crate::teams::content_role(state, &owner_id, user_id).await.is_some()
-        || crate::drive::files::can_read_shared_file(state, file_id, &owner_id, &document_id, &folder_id, user_id).await
+        || crate::teams::content_role(state, &owner_id, user_id)
+            .await
+            .is_some()
+        || crate::drive::files::can_read_shared_file(
+            state,
+            file_id,
+            &owner_id,
+            &document_id,
+            &folder_id,
+            user_id,
+        )
+        .await
 }
 
 pub async fn can_open(state: &AppState, kind: ItemKind, item_id: &str, user_id: &str) -> bool {
@@ -59,10 +69,17 @@ pub async fn can_open(state: &AppState, kind: ItemKind, item_id: &str, user_id: 
         ItemKind::Folder => ShareKind::Folder,
         ItemKind::File => return can_open_file(state, item_id, user_id).await,
     };
-    has_access(state, share_kind, item_id, user_id).await.unwrap_or(false)
+    has_access(state, share_kind, item_id, user_id)
+        .await
+        .unwrap_or(false)
 }
 
-pub async fn require_open(state: &AppState, kind: ItemKind, item_id: &str, user_id: &str) -> Result<(), ApiError> {
+pub async fn require_open(
+    state: &AppState,
+    kind: ItemKind,
+    item_id: &str,
+    user_id: &str,
+) -> Result<(), ApiError> {
     if can_open(state, kind, item_id, user_id).await {
         Ok(())
     } else {
@@ -73,6 +90,10 @@ pub async fn require_open(state: &AppState, kind: ItemKind, item_id: &str, user_
 pub async fn forget_item(state: &AppState, kind: &str, item_id: &str) {
     for table in ["item_tags", "recent_items"] {
         let statement = format!("DELETE FROM {table} WHERE item_kind = $1 AND item_id = $2");
-        let _ = sqlx::query(crate::db::sql_owned(statement)).bind(kind).bind(item_id).execute(&state.db).await;
+        let _ = sqlx::query(crate::db::sql_owned(statement))
+            .bind(kind)
+            .bind(item_id)
+            .execute(&state.db)
+            .await;
     }
 }

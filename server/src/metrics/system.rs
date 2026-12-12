@@ -52,18 +52,29 @@ fn process_cpu_percent() -> Option<f64> {
     let now = Instant::now();
     let mut last = LAST_SAMPLE.lock().ok()?;
     let (since, cpu_before) = match last.as_ref() {
-        Some(sample) if now.duration_since(sample.taken).as_secs_f64() < 1.0 => return sample.percent,
-        Some(sample) => (now.duration_since(sample.taken).as_secs_f64(), sample.cpu_seconds),
+        Some(sample) if now.duration_since(sample.taken).as_secs_f64() < 1.0 => {
+            return sample.percent;
+        }
+        Some(sample) => (
+            now.duration_since(sample.taken).as_secs_f64(),
+            sample.cpu_seconds,
+        ),
         None => (super::recorder::uptime().as_secs_f64(), 0.0),
     };
     let percent = (since > 0.0).then(|| ((cpu_seconds - cpu_before) / since * 100.0).max(0.0));
-    *last = Some(CpuSample { taken: now, cpu_seconds, percent });
+    *last = Some(CpuSample {
+        taken: now,
+        cpu_seconds,
+        percent,
+    });
     percent
 }
 
 fn load_average() -> Option<[f64; 3]> {
     let text = std::fs::read_to_string("/proc/loadavg").ok()?;
-    let mut values = text.split_whitespace().map(|value| value.parse::<f64>().ok());
+    let mut values = text
+        .split_whitespace()
+        .map(|value| value.parse::<f64>().ok());
     Some([values.next()??, values.next()??, values.next()??])
 }
 
@@ -78,7 +89,9 @@ fn system_memory() -> (Option<u64>, Option<u64>) {
 
 fn data_folder() -> std::path::PathBuf {
     let database_url = std::env::var("DATABASE_URL").unwrap_or_default();
-    let sqlite_path = database_url.strip_prefix("sqlite://").map(|rest| rest.split('?').next().unwrap_or(rest));
+    let sqlite_path = database_url
+        .strip_prefix("sqlite://")
+        .map(|rest| rest.split('?').next().unwrap_or(rest));
     let parent = sqlite_path
         .map(std::path::Path::new)
         .and_then(|path| path.parent())
@@ -99,7 +112,10 @@ fn disk_space(folder: &std::path::Path) -> (Option<u64>, Option<u64>) {
         return (None, None);
     }
     let block_size = stats.f_frsize as u64;
-    (Some(stats.f_blocks as u64 * block_size), Some(stats.f_bavail as u64 * block_size))
+    (
+        Some(stats.f_blocks as u64 * block_size),
+        Some(stats.f_bavail as u64 * block_size),
+    )
 }
 
 pub fn snapshot() -> SystemView {
@@ -111,7 +127,9 @@ pub fn snapshot() -> SystemView {
         process_memory_bytes,
         process_threads,
         process_cpu_percent: process_cpu_percent(),
-        cpu_cores: std::thread::available_parallelism().map(|cores| cores.get()).unwrap_or(1),
+        cpu_cores: std::thread::available_parallelism()
+            .map(|cores| cores.get())
+            .unwrap_or(1),
         load_average: load_average(),
         memory_total_bytes,
         memory_available_bytes,

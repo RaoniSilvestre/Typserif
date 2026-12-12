@@ -1,6 +1,8 @@
 use super::csl::{CslItem, Person};
 
-const MONTHS: [&str; 12] = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+const MONTHS: [&str; 12] = [
+    "jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec",
+];
 
 fn escape(value: &str) -> String {
     let mut escaped = String::with_capacity(value.len());
@@ -18,7 +20,13 @@ fn escape(value: &str) -> String {
 }
 
 fn names(people: &[Person]) -> Option<String> {
-    (!people.is_empty()).then(|| people.iter().map(|person| escape(&person.display())).collect::<Vec<_>>().join(" and "))
+    (!people.is_empty()).then(|| {
+        people
+            .iter()
+            .map(|person| escape(&person.display()))
+            .collect::<Vec<_>>()
+            .join(" and ")
+    })
 }
 
 fn entry_type(item: &CslItem) -> &'static str {
@@ -63,15 +71,38 @@ pub fn entry(key: &str, item: &CslItem) -> String {
     push("author", names(&item.people("author")));
     push("editor", names(&item.people("editor")));
     push("title", item.text("title").map(|title| escape(&title)));
-    push(container_field(kind), item.text("container-title").map(|title| escape(&title)));
+    push(
+        container_field(kind),
+        item.text("container-title").map(|title| escape(&title)),
+    );
     let date = item.date_parts();
     push("year", date.first().map(i64::to_string));
-    push("month", date.get(1).and_then(|month| MONTHS.get((*month as usize).wrapping_sub(1))).map(|month| month.to_string()));
+    push(
+        "month",
+        date.get(1)
+            .and_then(|month| MONTHS.get((*month as usize).wrapping_sub(1)))
+            .map(|month| month.to_string()),
+    );
     push("volume", item.text("volume").map(|value| escape(&value)));
-    push("number", item.text("issue").or_else(|| item.text("number")).map(|value| escape(&value)));
-    push("pages", item.text("page").map(|pages| escape(&pages.replace('-', "--").replace("----", "--"))));
-    push(publisher_field(kind), item.text("publisher").map(|value| escape(&value)));
-    push("address", item.text("publisher-place").map(|value| escape(&value)));
+    push(
+        "number",
+        item.text("issue")
+            .or_else(|| item.text("number"))
+            .map(|value| escape(&value)),
+    );
+    push(
+        "pages",
+        item.text("page")
+            .map(|pages| escape(&pages.replace('-', "--").replace("----", "--"))),
+    );
+    push(
+        publisher_field(kind),
+        item.text("publisher").map(|value| escape(&value)),
+    );
+    push(
+        "address",
+        item.text("publisher-place").map(|value| escape(&value)),
+    );
     push("isbn", item.text("ISBN"));
     push("issn", item.text("ISSN"));
     push("doi", item.text("DOI"));
@@ -98,12 +129,23 @@ pub fn existing_keys(text: &str) -> Vec<String> {
             break;
         };
         let entry_type = rest[..open].trim();
-        if entry_type.is_empty() || !entry_type.chars().all(|character| character.is_ascii_alphabetic()) {
+        if entry_type.is_empty()
+            || !entry_type
+                .chars()
+                .all(|character| character.is_ascii_alphabetic())
+        {
             continue;
         }
         let after_open = &rest[open + 1..];
-        let key = after_open.split([',', '\n', '}', ')']).next().unwrap_or_default().trim();
-        if !key.is_empty() && !entry_type.eq_ignore_ascii_case("comment") && !entry_type.eq_ignore_ascii_case("string") {
+        let key = after_open
+            .split([',', '\n', '}', ')'])
+            .next()
+            .unwrap_or_default()
+            .trim();
+        if !key.is_empty()
+            && !entry_type.eq_ignore_ascii_case("comment")
+            && !entry_type.eq_ignore_ascii_case("string")
+        {
             keys.push(key.to_string());
         }
     }

@@ -10,7 +10,11 @@ pub struct OpenDocuments {
 impl OpenDocuments {
     pub fn apply(&mut self, message: &Value) -> Option<&str> {
         let params = message.get("params")?;
-        let uri = params.get("textDocument")?.get("uri")?.as_str()?.to_string();
+        let uri = params
+            .get("textDocument")?
+            .get("uri")?
+            .as_str()?
+            .to_string();
         match message.get("method")?.as_str()? {
             "textDocument/didOpen" => {
                 let text = params["textDocument"].get("text")?.as_str()?.to_string();
@@ -41,14 +45,24 @@ fn apply_change(text: &mut String, change: &Value) {
         *text = inserted.to_string();
         return;
     };
-    let start = range.get("start").map(|position| byte_offset(text, position)).unwrap_or(0);
-    let end = range.get("end").map(|position| byte_offset(text, position)).unwrap_or(start).max(start);
+    let start = range
+        .get("start")
+        .map(|position| byte_offset(text, position))
+        .unwrap_or(0);
+    let end = range
+        .get("end")
+        .map(|position| byte_offset(text, position))
+        .unwrap_or(start)
+        .max(start);
     text.replace_range(start..end, inserted);
 }
 
 fn byte_offset(text: &str, position: &Value) -> usize {
     let line = position.get("line").and_then(Value::as_u64).unwrap_or(0);
-    let column = position.get("character").and_then(Value::as_u64).unwrap_or(0);
+    let column = position
+        .get("character")
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
     let mut line_start = 0;
     for _ in 0..line {
         match text[line_start..].find('\n') {

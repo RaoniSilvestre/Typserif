@@ -3,10 +3,10 @@ use std::io::Read;
 use std::sync::{Arc, LazyLock, Mutex};
 
 use axum::extract::Path;
-use axum::http::{header, StatusCode};
+use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
 
-use super::{http_agent, index, internal_error, unreachable_registry, ApiError, REGISTRY_URL};
+use super::{ApiError, REGISTRY_URL, http_agent, index, internal_error, unreachable_registry};
 use crate::accounts::signed_in::SignedInUser;
 
 const MAX_CACHED_THUMBNAILS: usize = 600;
@@ -14,7 +14,8 @@ const MAX_THUMBNAIL_BYTES: u64 = 2 * 1024 * 1024;
 
 type CachedThumbnail = Option<Arc<Vec<u8>>>;
 
-static THUMBNAILS: LazyLock<Mutex<HashMap<String, CachedThumbnail>>> = LazyLock::new(Default::default);
+static THUMBNAILS: LazyLock<Mutex<HashMap<String, CachedThumbnail>>> =
+    LazyLock::new(Default::default);
 
 fn cached(key: &str) -> Option<CachedThumbnail> {
     THUMBNAILS.lock().ok()?.get(key).cloned()
@@ -50,8 +51,16 @@ async fn download(name: String, version: String) -> Result<CachedThumbnail, ApiE
     .map_err(internal_error)?
 }
 
-pub async fn thumbnail(_: SignedInUser, Path((name, version)): Path<(String, String)>) -> Result<Response, ApiError> {
-    let not_found = || (StatusCode::NOT_FOUND, "No preview for this template".to_string());
+pub async fn thumbnail(
+    _: SignedInUser,
+    Path((name, version)): Path<(String, String)>,
+) -> Result<Response, ApiError> {
+    let not_found = || {
+        (
+            StatusCode::NOT_FOUND,
+            "No preview for this template".to_string(),
+        )
+    };
     let template = index::find(&name, &version).await?;
     if !template.has_thumbnail {
         return Err(not_found());
@@ -69,7 +78,10 @@ pub async fn thumbnail(_: SignedInUser, Path((name, version)): Path<(String, Str
     let image = thumbnail.ok_or_else(not_found)?;
 
     Ok((
-        [(header::CONTENT_TYPE, "image/webp"), (header::CACHE_CONTROL, "public, max-age=604800, immutable")],
+        [
+            (header::CONTENT_TYPE, "image/webp"),
+            (header::CACHE_CONTROL, "public, max-age=604800, immutable"),
+        ],
         image.as_ref().clone(),
     )
         .into_response())

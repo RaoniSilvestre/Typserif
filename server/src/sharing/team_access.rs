@@ -1,9 +1,9 @@
 use serde::Serialize;
 use sqlx::FromRow;
 
+use crate::AppState;
 use crate::db::sql;
 use crate::sharing::access::AccessRole;
-use crate::AppState;
 
 #[derive(Serialize, FromRow)]
 pub struct TeamMemberAccess {
@@ -49,12 +49,21 @@ pub async fn personal_owner(state: &AppState, owner_id: &str) -> Option<ItemOwne
 }
 
 pub async fn can_manage_sharing(state: &AppState, owner_id: &str, user_id: &str) -> bool {
-    owner_id == user_id || crate::teams::content_role(state, owner_id, user_id).await == Some(AccessRole::Owner)
+    owner_id == user_id
+        || crate::teams::content_role(state, owner_id, user_id).await == Some(AccessRole::Owner)
 }
 
-pub async fn team_access_for(state: &AppState, owner_id: &str, viewer_id: &str) -> Option<TeamAccess> {
+pub async fn team_access_for(
+    state: &AppState,
+    owner_id: &str,
+    viewer_id: &str,
+) -> Option<TeamAccess> {
     let team_name = team_name(state, owner_id).await?;
-    if owner_id != viewer_id && crate::teams::content_role(state, owner_id, viewer_id).await.is_none() {
+    if owner_id != viewer_id
+        && crate::teams::content_role(state, owner_id, viewer_id)
+            .await
+            .is_none()
+    {
         return None;
     }
 

@@ -1,11 +1,11 @@
-use axum::{extract::State, http::StatusCode, Json};
+use axum::{Json, extract::State, http::StatusCode};
 use axum_extra::extract::cookie::SignedCookieJar;
 use serde::{Deserialize, Serialize};
 
 use super::{ApiError, Format};
+use crate::AppState;
 use crate::admin::site_settings::{load_settings, save_settings};
 use crate::admin::users::require_admin;
-use crate::AppState;
 
 const PDF_ENABLED_KEY: &str = "public_links.pdf_enabled";
 const SLIDES_ENABLED_KEY: &str = "public_links.slides_enabled";
@@ -37,7 +37,10 @@ impl PublicLinkPolicy {
         if self.any_enabled() {
             Ok(())
         } else {
-            Err((StatusCode::FORBIDDEN, "Public links are turned off on this instance".to_string()))
+            Err((
+                StatusCode::FORBIDDEN,
+                "Public links are turned off on this instance".to_string(),
+            ))
         }
     }
 
@@ -45,7 +48,13 @@ impl PublicLinkPolicy {
         if self.allows(format) {
             Ok(())
         } else {
-            Err((StatusCode::FORBIDDEN, format!("Public {} links are turned off on this instance", format.label())))
+            Err((
+                StatusCode::FORBIDDEN,
+                format!(
+                    "Public {} links are turned off on this instance",
+                    format.label()
+                ),
+            ))
         }
     }
 
@@ -53,7 +62,10 @@ impl PublicLinkPolicy {
         if self.max_links_per_user > 0 && existing_links >= self.max_links_per_user {
             return Err((
                 StatusCode::FORBIDDEN,
-                format!("You already have the maximum of {} public links", self.max_links_per_user),
+                format!(
+                    "You already have the maximum of {} public links",
+                    self.max_links_per_user
+                ),
             ));
         }
         Ok(())
@@ -61,7 +73,10 @@ impl PublicLinkPolicy {
 }
 
 fn is_on(settings: &std::collections::HashMap<String, String>, key: &str) -> bool {
-    settings.get(key).map(|value| value == "true").unwrap_or(true)
+    settings
+        .get(key)
+        .map(|value| value == "true")
+        .unwrap_or(true)
 }
 
 pub async fn load_policy(state: &AppState) -> PublicLinkPolicy {
@@ -78,7 +93,10 @@ pub async fn load_policy(state: &AppState) -> PublicLinkPolicy {
     }
 }
 
-pub async fn get_policy(State(state): State<AppState>, jar: SignedCookieJar) -> Result<Json<PublicLinkPolicy>, ApiError> {
+pub async fn get_policy(
+    State(state): State<AppState>,
+    jar: SignedCookieJar,
+) -> Result<Json<PublicLinkPolicy>, ApiError> {
     require_admin(&state, &jar).await?;
     Ok(Json(load_policy(&state).await))
 }
@@ -91,7 +109,10 @@ pub async fn update_policy(
 ) -> Result<Json<PublicLinkPolicy>, ApiError> {
     let admin_id = require_admin(&state, &jar).await?;
     if payload.max_links_per_user < 0 {
-        return Err((StatusCode::BAD_REQUEST, "The limit cannot be negative".to_string()));
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "The limit cannot be negative".to_string(),
+        ));
     }
 
     let entries = [
@@ -100,7 +121,9 @@ pub async fn update_policy(
         (SPEAKER_ENABLED_KEY, payload.speaker_enabled.to_string()),
         (MAX_PER_USER_KEY, payload.max_links_per_user.to_string()),
     ];
-    save_settings(&state, &entries).await.map_err(crate::http::server_errors::hidden)?;
+    save_settings(&state, &entries)
+        .await
+        .map_err(crate::http::server_errors::hidden)?;
 
     crate::admin::audit::record(
         &state,
@@ -110,7 +133,10 @@ pub async fn update_policy(
         "",
         &format!(
             "PDF {}, slides {}, speaker view {}, max per user {}",
-            payload.pdf_enabled, payload.slides_enabled, payload.speaker_enabled, payload.max_links_per_user
+            payload.pdf_enabled,
+            payload.slides_enabled,
+            payload.speaker_enabled,
+            payload.max_links_per_user
         ),
     )
     .await;

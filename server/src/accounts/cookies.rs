@@ -27,7 +27,8 @@ pub fn read(headers: &HeaderMap, name: &str) -> Option<String> {
 
 fn signed_value(key: &Key, name: &str, value: &str) -> Option<String> {
     let mut jar = cookie::CookieJar::new();
-    jar.signed_mut(key).add(Cookie::new(name.to_string(), value.to_string()));
+    jar.signed_mut(key)
+        .add(Cookie::new(name.to_string(), value.to_string()));
     jar.get(name).map(|cookie| cookie.value().to_string())
 }
 

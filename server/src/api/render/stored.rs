@@ -1,19 +1,19 @@
 use std::collections::HashMap;
 
+use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
-use axum::Json;
 use serde::Deserialize;
 
-use crate::api::authentication::{authenticate, ApiScope};
-use crate::api::options::{bad_request, page_image, RenderFormat, ALL_FORMATS};
+use crate::AppState;
+use crate::api::authentication::{ApiScope, authenticate};
+use crate::api::options::{ALL_FORMATS, RenderFormat, bad_request, page_image};
 use crate::api::render::render_to_response;
-use crate::compile::render::PageImage;
 use crate::compile::latex;
+use crate::compile::render::PageImage;
 use crate::drive::documents::versions::current_text;
 use crate::sharing::access::{self, AccessRole};
-use crate::AppState;
 
 #[derive(Deserialize)]
 pub struct StoredRenderRequest {
@@ -23,7 +23,8 @@ pub struct StoredRenderRequest {
 }
 
 fn output_choices(request: &StoredRenderRequest) -> Result<(RenderFormat, PageImage), Response> {
-    let format = RenderFormat::choose(request.format.as_deref(), RenderFormat::Pdf, ALL_FORMATS).map_err(bad_request)?;
+    let format = RenderFormat::choose(request.format.as_deref(), RenderFormat::Pdf, ALL_FORMATS)
+        .map_err(bad_request)?;
     let image = page_image(request.page, request.scale).map_err(bad_request)?;
     Ok((format, image))
 }
@@ -54,7 +55,13 @@ pub async fn render_document(
     };
 
     let text = current_text(&state, &document.id).await.unwrap_or_default();
-    let files = crate::drive::documents::assets::compile_files(&state, &document, AccessRole::Owner, &account).await;
+    let files = crate::drive::documents::assets::compile_files(
+        &state,
+        &document,
+        AccessRole::Owner,
+        &account,
+    )
+    .await;
     let source = (!latex::is_latex(&document)).then_some(text.as_str());
     let mut input = latex::document_input(&document, text.clone(), files);
     crate::packages::imports::attach_imported(&state, &mut input, &document.owner_id).await;
@@ -82,6 +89,12 @@ pub async fn render_project(
         _ => return not_found("Project"),
     };
 
-    let input = crate::drive::projects::assemble_project(&state, &project, HashMap::new(), crate::drive::projects::ProjectReader::Owner).await;
+    let input = crate::drive::projects::assemble_project(
+        &state,
+        &project,
+        HashMap::new(),
+        crate::drive::projects::ProjectReader::Owner,
+    )
+    .await;
     render_to_response(input, format, image, None).await
 }

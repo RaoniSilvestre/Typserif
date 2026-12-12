@@ -1,13 +1,13 @@
+use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
-use axum::Json;
 use axum_extra::extract::cookie::SignedCookieJar;
 use serde::Serialize;
 use sqlx::FromRow;
 
+use crate::AppState;
 use crate::accounts::{lookup, passwords};
 use crate::db::sql;
-use crate::AppState;
 
 type ApiError = (StatusCode, String);
 
@@ -71,7 +71,10 @@ pub async fn unlink_identity(
 
     let identities = identities_of(&state, &user_id).await?;
     if !identities.iter().any(|identity| identity.id == identity_id) {
-        return Err((StatusCode::NOT_FOUND, "Connected account not found".to_string()));
+        return Err((
+            StatusCode::NOT_FOUND,
+            "Connected account not found".to_string(),
+        ));
     }
     if identities.len() == 1 && !passwords::has_password(&user.password_hash) {
         return Err((
@@ -80,11 +83,13 @@ pub async fn unlink_identity(
         ));
     }
 
-    sqlx::query(sql("DELETE FROM user_identities WHERE id = $1 AND user_id = $2"))
-        .bind(&identity_id)
-        .bind(&user_id)
-        .execute(&state.db)
-        .await
-        .map_err(internal_error)?;
+    sqlx::query(sql(
+        "DELETE FROM user_identities WHERE id = $1 AND user_id = $2",
+    ))
+    .bind(&identity_id)
+    .bind(&user_id)
+    .execute(&state.db)
+    .await
+    .map_err(internal_error)?;
     Ok(StatusCode::NO_CONTENT)
 }

@@ -2,15 +2,15 @@ use std::collections::{HashMap, HashSet};
 
 use serde::Serialize;
 
-use super::file_rules::{check_file_count, MAX_FILE_BYTES};
+use super::ApiError;
+use super::file_rules::{MAX_FILE_BYTES, check_file_count};
 use super::links::GitLink;
 use super::local_files::{self, LocalFile};
-use super::pull::{pull_into_project, PullInput, Resolution};
-use super::remote::{self, host_key_fingerprint, RemoteEntry};
-use super::ApiError;
+use super::pull::{PullInput, Resolution, pull_into_project};
+use super::remote::{self, RemoteEntry, host_key_fingerprint};
+use crate::AppState;
 use crate::accounts::storage::{quota_for, usage_for};
 use crate::drive::models::Project;
-use crate::AppState;
 
 #[derive(Serialize)]
 pub struct PreviewFile {
@@ -34,7 +34,10 @@ pub struct ImportPreview {
 }
 
 fn preview_file(entry: &RemoteEntry) -> PreviewFile {
-    PreviewFile { path: entry.path.clone(), size: entry.size }
+    PreviewFile {
+        path: entry.path.clone(),
+        size: entry.size,
+    }
 }
 
 fn sorted(mut paths: Vec<String>) -> Vec<String> {
@@ -55,27 +58,48 @@ pub async fn preview_import(
     let commit = remote::head(&repo).await?;
     let listed = remote::list_files(&repo, &commit).await?;
     let listed_count = listed.len();
-    let managed: Vec<RemoteEntry> = listed.into_iter().filter(|entry| rules.is_managed(&entry.path)).collect();
+    let managed: Vec<RemoteEntry> = listed
+        .into_iter()
+        .filter(|entry| rules.is_managed(&entry.path))
+        .collect();
     let ignored_count = listed_count - managed.len();
     check_file_count(managed.len())?;
     let mut managed = remote::fill_sizes(&repo, &commit, managed).await?;
     managed.sort_by(|first, second| first.path.cmp(&second.path));
 
-    let (too_large, importable): (Vec<&RemoteEntry>, Vec<&RemoteEntry>) =
-        managed.iter().partition(|entry| entry.size.is_some_and(|size| size > MAX_FILE_BYTES));
+    let (too_large, importable): (Vec<&RemoteEntry>, Vec<&RemoteEntry>) = managed
+        .iter()
+        .partition(|entry| entry.size.is_some_and(|size| size > MAX_FILE_BYTES));
     let remote_paths: HashSet<&str> = importable.iter().map(|entry| entry.path.as_str()).collect();
 
-    let replaced: Vec<String> = local.keys().filter(|path| remote_paths.contains(path.as_str())).cloned().collect();
+    let replaced: Vec<String> = local
+        .keys()
+        .filter(|path| remote_paths.contains(path.as_str()))
+        .cloned()
+        .collect();
     let removed: Vec<String> = if replace_project_files {
-        local.keys().filter(|path| !managed.iter().any(|entry| &entry.path == *path)).cloned().collect()
+        local
+            .keys()
+            .filter(|path| !managed.iter().any(|entry| &entry.path == *path))
+            .cloned()
+            .collect()
     } else {
         Vec::new()
     };
 
     let total_bytes: u64 = importable.iter().filter_map(|entry| entry.size).sum();
-    let freed_bytes: i64 = replaced.iter().chain(removed.iter()).filter_map(|path| local.get(path)).map(|file| file.stored_size).sum();
+    let freed_bytes: i64 = replaced
+        .iter()
+        .chain(removed.iter())
+        .filter_map(|path| local.get(path))
+        .map(|file| file.stored_size)
+        .sum();
     let quota = quota_for(state, owner_id).await;
-    let available_bytes = if quota > 0 { Some(quota - usage_for(state, owner_id).await.total_size_bytes) } else { None };
+    let available_bytes = if quota > 0 {
+        Some(quota - usage_for(state, owner_id).await.total_size_bytes)
+    } else {
+        None
+    };
 
     let preview = ImportPreview {
         commit,

@@ -1,13 +1,13 @@
 use std::time::Duration;
 
 use hmac::{Hmac, KeyInit, Mac};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use sqlx::FromRow;
 use uuid::Uuid;
 
 use super::WebhookEvent;
-use crate::db::sql;
 use crate::AppState;
+use crate::db::sql;
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 const RETRY_DELAYS: [Duration; 2] = [Duration::from_secs(30), Duration::from_secs(120)];
@@ -30,7 +30,9 @@ pub enum HookStyle {
 
 pub fn style_of(url: &str) -> HookStyle {
     let lower = url.to_lowercase();
-    if lower.starts_with("https://discord.com/api/webhooks/") || lower.starts_with("https://discordapp.com/api/webhooks/") {
+    if lower.starts_with("https://discord.com/api/webhooks/")
+        || lower.starts_with("https://discordapp.com/api/webhooks/")
+    {
         HookStyle::Discord
     } else if lower.starts_with("https://hooks.slack.com/") {
         HookStyle::Slack
@@ -40,14 +42,16 @@ pub fn style_of(url: &str) -> HookStyle {
 }
 
 pub async fn hooks_for(state: &AppState, account_id: &str, event: &str) -> Vec<StoredHook> {
-    sqlx::query_as::<_, StoredHook>(sql("SELECT id, url, secret, events FROM webhooks WHERE account_id = $1 AND disabled = 0"))
-        .bind(account_id)
-        .fetch_all(&state.db)
-        .await
-        .unwrap_or_default()
-        .into_iter()
-        .filter(|hook| hook.events.split(',').any(|wanted| wanted == event))
-        .collect()
+    sqlx::query_as::<_, StoredHook>(sql(
+        "SELECT id, url, secret, events FROM webhooks WHERE account_id = $1 AND disabled = 0",
+    ))
+    .bind(account_id)
+    .fetch_all(&state.db)
+    .await
+    .unwrap_or_default()
+    .into_iter()
+    .filter(|hook| hook.events.split(',').any(|wanted| wanted == event))
+    .collect()
 }
 
 fn chat_text(payload: &WebhookEvent) -> String {
@@ -63,16 +67,22 @@ fn chat_text(payload: &WebhookEvent) -> String {
 
 fn body_for(style: HookStyle, payload: &WebhookEvent) -> Value {
     match style {
-        HookStyle::Discord => json!({ "content": chat_text(payload), "allowed_mentions": { "parse": [] } }),
+        HookStyle::Discord => {
+            json!({ "content": chat_text(payload), "allowed_mentions": { "parse": [] } })
+        }
         HookStyle::Slack => json!({ "text": chat_text(payload) }),
         HookStyle::Plain => serde_json::to_value(payload).unwrap_or(Value::Null),
     }
 }
 
 pub fn signature(secret: &str, body: &str) -> String {
-    let mut mac = Hmac::<sha2::Sha256>::new_from_slice(secret.as_bytes()).expect("any key length works");
+    let mut mac =
+        Hmac::<sha2::Sha256>::new_from_slice(secret.as_bytes()).expect("any key length works");
     mac.update(body.as_bytes());
-    format!("sha256={}", data_encoding::HEXLOWER.encode(&mac.finalize().into_bytes()))
+    format!(
+        "sha256={}",
+        data_encoding::HEXLOWER.encode(&mac.finalize().into_bytes())
+    )
 }
 
 fn post(url: &str, event: &str, body: &str, signature: &str) -> Result<u16, String> {
@@ -95,15 +105,28 @@ fn post(url: &str, event: &str, body: &str, signature: &str) -> Result<u16, Stri
     }
 }
 
-async fn send_once(url: String, event: &'static str, body: String, signed: String) -> Result<u16, String> {
-    tokio::task::spawn_blocking(move || post(&url, event, &body, &signed)).await.map_err(|error| error.to_string())?
+async fn send_once(
+    url: String,
+    event: &'static str,
+    body: String,
+    signed: String,
+) -> Result<u16, String> {
+    tokio::task::spawn_blocking(move || post(&url, event, &body, &signed))
+        .await
+        .map_err(|error| error.to_string())?
 }
 
 pub async fn deliver(state: &AppState, hook: StoredHook, payload: WebhookEvent) {
     let body = body_for(style_of(&hook.url), &payload).to_string();
     let signed = signature(&hook.secret, &body);
     let mut attempts = 0;
-    let mut outcome = send_once(hook.url.clone(), payload.event, body.clone(), signed.clone()).await;
+    let mut outcome = send_once(
+        hook.url.clone(),
+        payload.event,
+        body.clone(),
+        signed.clone(),
+    )
+    .await;
     attempts += 1;
     for delay in RETRY_DELAYS {
         let should_retry = match &outcome {
@@ -114,13 +137,25 @@ pub async fn deliver(state: &AppState, hook: StoredHook, payload: WebhookEvent) 
             break;
         }
         tokio::time::sleep(delay).await;
-        outcome = send_once(hook.url.clone(), payload.event, body.clone(), signed.clone()).await;
+        outcome = send_once(
+            hook.url.clone(),
+            payload.event,
+            body.clone(),
+            signed.clone(),
+        )
+        .await;
         attempts += 1;
     }
     record(state, &hook.id, payload.event, &outcome, attempts).await;
 }
 
-pub async fn record(state: &AppState, hook_id: &str, event: &str, outcome: &Result<u16, String>, attempts: i64) {
+pub async fn record(
+    state: &AppState,
+    hook_id: &str,
+    event: &str,
+    outcome: &Result<u16, String>,
+    attempts: i64,
+) {
     let (status, error) = match outcome {
         Ok(code) => (Some(i64::from(*code)), None),
         Err(error) => (None, Some(error.chars().take(300).collect::<String>())),
@@ -146,7 +181,10 @@ pub async fn record(state: &AppState, hook_id: &str, event: &str, outcome: &Resu
     .await
     .unwrap_or_default();
     for (id,) in stale {
-        let _ = sqlx::query(sql("DELETE FROM webhook_deliveries WHERE id = $1")).bind(&id).execute(&state.db).await;
+        let _ = sqlx::query(sql("DELETE FROM webhook_deliveries WHERE id = $1"))
+            .bind(&id)
+            .execute(&state.db)
+            .await;
     }
 }
 
@@ -159,6 +197,9 @@ mod tests {
         assert!(style_of("https://discord.com/api/webhooks/1/abc") == HookStyle::Discord);
         assert!(style_of("https://hooks.slack.com/services/T/B/x") == HookStyle::Slack);
         assert!(style_of("https://example.com/hook") == HookStyle::Plain);
-        assert_eq!(signature("key", "The quick brown fox jumps over the lazy dog"), "sha256=f7bc83f430538424b13298e6aa6fb143ef4d59a14946175997479dbc2d1a3cd8");
+        assert_eq!(
+            signature("key", "The quick brown fox jumps over the lazy dog"),
+            "sha256=f7bc83f430538424b13298e6aa6fb143ef4d59a14946175997479dbc2d1a3cd8"
+        );
     }
 }

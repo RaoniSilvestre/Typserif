@@ -1,21 +1,21 @@
 use std::collections::BTreeMap;
 
-use axum::extract::{Path, State};
 use axum::Json;
+use axum::extract::{Path, State};
 use serde::Serialize;
 
-use super::access::{editable_project, Person};
-use super::links::{require_link, LinkView};
+use super::ApiError;
+use super::access::{Person, editable_project};
+use super::links::{LinkView, require_link};
 use super::local_files;
 use super::locks::lock_project;
 use super::policy::load_policy;
 use super::rate_limit::check_rate;
 use super::remote;
 use super::snapshot;
-use super::sync_plan::{as_list, local_changes, remote_changes, Change};
-use super::ApiError;
-use crate::accounts::signed_in::SignedInUser;
+use super::sync_plan::{Change, as_list, local_changes, remote_changes};
 use crate::AppState;
+use crate::accounts::signed_in::SignedInUser;
 
 #[derive(Serialize)]
 pub struct ChangesView {
@@ -44,13 +44,21 @@ pub async fn list_changes(
     let head = remote::head(&repo).await?;
     let behind = link.base_commit.as_deref() != Some(head.as_str());
     let saved = snapshot::load(&state, &project_id).await?;
-    let local_changed = local_changes(&local_files::load(&state, &project_id, &rules).await?, &saved, &rules);
+    let local_changed = local_changes(
+        &local_files::load(&state, &project_id, &rules).await?,
+        &saved,
+        &rules,
+    );
     let remote_changed = if behind {
         remote_changes(&remote::list_files(&repo, &head).await?, &saved, &rules)
     } else {
         BTreeMap::new()
     };
-    let conflicts = local_changed.keys().filter(|path| remote_changed.contains_key(*path)).cloned().collect();
+    let conflicts = local_changed
+        .keys()
+        .filter(|path| remote_changed.contains_key(*path))
+        .cloned()
+        .collect();
 
     Ok(Json(ChangesView {
         link: link.view(access.is_owner, &person_id),

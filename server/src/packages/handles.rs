@@ -1,9 +1,9 @@
 use axum::http::StatusCode;
 use sqlx::AnyConnection;
 
-use crate::accounts::usernames::{handle_from_username, is_reserved_handle, TakenUsernames};
-use crate::db::sql;
 use crate::AppState;
+use crate::accounts::usernames::{TakenUsernames, handle_from_username, is_reserved_handle};
+use crate::db::sql;
 
 type ApiError = (StatusCode, String);
 
@@ -14,33 +14,42 @@ fn internal_error(error: impl ToString) -> ApiError {
 }
 
 async fn claimed_handle(state: &AppState, account_id: &str) -> Result<Option<String>, ApiError> {
-    let claimed = sqlx::query_as::<_, (String,)>(sql("SELECT handle FROM package_handles WHERE account_id = $1"))
-        .bind(account_id)
-        .fetch_optional(&state.db)
-        .await
-        .map_err(internal_error)?;
+    let claimed = sqlx::query_as::<_, (String,)>(sql(
+        "SELECT handle FROM package_handles WHERE account_id = $1",
+    ))
+    .bind(account_id)
+    .fetch_optional(&state.db)
+    .await
+    .map_err(internal_error)?;
     Ok(claimed.map(|(handle,)| handle))
 }
 
 async fn is_claimed(state: &AppState, handle: &str) -> Result<bool, ApiError> {
-    let owner = sqlx::query_as::<_, (String,)>(sql("SELECT account_id FROM package_handles WHERE handle = $1"))
-        .bind(handle)
-        .fetch_optional(&state.db)
-        .await
-        .map_err(internal_error)?;
+    let owner = sqlx::query_as::<_, (String,)>(sql(
+        "SELECT account_id FROM package_handles WHERE handle = $1",
+    ))
+    .bind(handle)
+    .fetch_optional(&state.db)
+    .await
+    .map_err(internal_error)?;
     Ok(owner.is_some())
 }
 
 async fn free_handle(state: &AppState, account_id: &str) -> Result<String, ApiError> {
-    let (username,) = sqlx::query_as::<_, (String,)>(sql("SELECT username FROM users WHERE id = $1"))
-        .bind(account_id)
-        .fetch_one(&state.db)
-        .await
-        .map_err(internal_error)?;
+    let (username,) =
+        sqlx::query_as::<_, (String,)>(sql("SELECT username FROM users WHERE id = $1"))
+            .bind(account_id)
+            .fetch_one(&state.db)
+            .await
+            .map_err(internal_error)?;
     free_handle_for(state, account_id, &username).await
 }
 
-pub async fn free_handle_for(state: &AppState, account_id: &str, username: &str) -> Result<String, ApiError> {
+pub async fn free_handle_for(
+    state: &AppState,
+    account_id: &str,
+    username: &str,
+) -> Result<String, ApiError> {
     let base = handle_from_username(username).unwrap_or_else(|| "user".to_string());
     if !is_reserved_handle(&base) && !is_claimed(state, &base).await? {
         return Ok(base);
@@ -70,18 +79,23 @@ pub async fn claim(state: &AppState, account_id: &str) -> Result<String, ApiErro
             return Ok(handle);
         }
         let handle = free_handle(state, account_id).await?;
-        let inserted = sqlx::query(sql("INSERT INTO package_handles (handle, account_id) VALUES ($1, $2)"))
-            .bind(&handle)
-            .bind(account_id)
-            .execute(&state.db)
-            .await;
+        let inserted = sqlx::query(sql(
+            "INSERT INTO package_handles (handle, account_id) VALUES ($1, $2)",
+        ))
+        .bind(&handle)
+        .bind(account_id)
+        .execute(&state.db)
+        .await;
         match inserted {
             Ok(_) => return Ok(handle),
             Err(sqlx::Error::Database(error)) if error.is_unique_violation() => continue,
             Err(error) => return Err(internal_error(error)),
         }
     }
-    Err((StatusCode::CONFLICT, "Could not reserve your package namespace. Try again.".to_string()))
+    Err((
+        StatusCode::CONFLICT,
+        "Could not reserve your package namespace. Try again.".to_string(),
+    ))
 }
 
 pub fn clean_handle(requested: &str) -> Result<String, ApiError> {
@@ -93,60 +107,90 @@ pub fn clean_handle(requested: &str) -> Result<String, ApiError> {
         ));
     }
     if is_reserved_handle(&handle) {
-        return Err((StatusCode::CONFLICT, "That namespace is reserved".to_string()));
+        return Err((
+            StatusCode::CONFLICT,
+            "That namespace is reserved".to_string(),
+        ));
     }
     Ok(handle)
 }
 
 async fn published_package_count(state: &AppState, account_id: &str) -> Result<i64, ApiError> {
-    let (count,) = sqlx::query_as::<_, (i64,)>(sql("SELECT CAST(COUNT(*) AS BIGINT) FROM packages WHERE owner_id = $1"))
-        .bind(account_id)
-        .fetch_one(&state.db)
-        .await
-        .map_err(internal_error)?;
+    let (count,) = sqlx::query_as::<_, (i64,)>(sql(
+        "SELECT CAST(COUNT(*) AS BIGINT) FROM packages WHERE owner_id = $1",
+    ))
+    .bind(account_id)
+    .fetch_one(&state.db)
+    .await
+    .map_err(internal_error)?;
     Ok(count)
 }
 
 /// Validates a requested namespace for an account and returns it when it differs from the current one.
 /// The namespace is locked once the account has published, because `@old/name` imports would stop resolving.
-pub async fn check_change(state: &AppState, account_id: &str, requested: &str) -> Result<Option<String>, ApiError> {
+pub async fn check_change(
+    state: &AppState,
+    account_id: &str,
+    requested: &str,
+) -> Result<Option<String>, ApiError> {
     let handle = clean_handle(requested)?;
     if handle_for(state, account_id).await? == handle {
         return Ok(None);
     }
     if published_package_count(state, account_id).await? > 0 {
-        return Err((StatusCode::CONFLICT, "The namespace cannot change after the first package is published".to_string()));
+        return Err((
+            StatusCode::CONFLICT,
+            "The namespace cannot change after the first package is published".to_string(),
+        ));
     }
-    if TakenUsernames::load(state, account_id).await?.contains(&handle) {
-        return Err((StatusCode::CONFLICT, "That namespace is taken, reserved or too similar to a username".to_string()));
+    if TakenUsernames::load(state, account_id)
+        .await?
+        .contains(&handle)
+    {
+        return Err((
+            StatusCode::CONFLICT,
+            "That namespace is taken, reserved or too similar to a username".to_string(),
+        ));
     }
     Ok(Some(handle))
 }
 
-pub async fn store(connection: &mut AnyConnection, account_id: &str, handle: &str) -> Result<(), ApiError> {
-    let (published,) = sqlx::query_as::<_, (i64,)>(sql("SELECT CAST(COUNT(*) AS BIGINT) FROM packages WHERE owner_id = $1"))
-        .bind(account_id)
-        .fetch_one(&mut *connection)
-        .await
-        .map_err(internal_error)?;
+pub async fn store(
+    connection: &mut AnyConnection,
+    account_id: &str,
+    handle: &str,
+) -> Result<(), ApiError> {
+    let (published,) = sqlx::query_as::<_, (i64,)>(sql(
+        "SELECT CAST(COUNT(*) AS BIGINT) FROM packages WHERE owner_id = $1",
+    ))
+    .bind(account_id)
+    .fetch_one(&mut *connection)
+    .await
+    .map_err(internal_error)?;
     if published > 0 {
-        return Err((StatusCode::CONFLICT, "The namespace cannot change after the first package is published".to_string()));
+        return Err((
+            StatusCode::CONFLICT,
+            "The namespace cannot change after the first package is published".to_string(),
+        ));
     }
     sqlx::query(sql("DELETE FROM package_handles WHERE account_id = $1"))
         .bind(account_id)
         .execute(&mut *connection)
         .await
         .map_err(internal_error)?;
-    let inserted = sqlx::query(sql("INSERT INTO package_handles (handle, account_id) VALUES ($1, $2)"))
-        .bind(handle)
-        .bind(account_id)
-        .execute(&mut *connection)
-        .await;
+    let inserted = sqlx::query(sql(
+        "INSERT INTO package_handles (handle, account_id) VALUES ($1, $2)",
+    ))
+    .bind(handle)
+    .bind(account_id)
+    .execute(&mut *connection)
+    .await;
     match inserted {
         Ok(_) => Ok(()),
-        Err(sqlx::Error::Database(error)) if error.is_unique_violation() => {
-            Err((StatusCode::CONFLICT, "That namespace was just taken. Choose another one.".to_string()))
-        }
+        Err(sqlx::Error::Database(error)) if error.is_unique_violation() => Err((
+            StatusCode::CONFLICT,
+            "That namespace was just taken. Choose another one.".to_string(),
+        )),
         Err(error) => Err(internal_error(error)),
     }
 }

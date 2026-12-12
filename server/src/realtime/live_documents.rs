@@ -6,8 +6,8 @@ use yrs::sync::Awareness;
 use yrs::updates::decoder::Decode;
 use yrs::{Doc, GetString, ReadTxn, StateVector, Text, Transact, Update};
 
-use crate::realtime::relay;
 use crate::AppState;
+use crate::realtime::relay;
 
 const TEXT_NAME: &str = "typst";
 
@@ -22,7 +22,11 @@ pub fn project_file_room(project_id: &str, file_id: &str) -> String {
 }
 
 pub async fn register(state: &AppState, room_id: &str, awareness: Arc<RwLock<Awareness>>) {
-    state.live_documents.lock().await.insert(room_id.to_string(), awareness);
+    state
+        .live_documents
+        .lock()
+        .await
+        .insert(room_id.to_string(), awareness);
 }
 
 pub async fn unregister(state: &AppState, room_id: &str) {
@@ -60,11 +64,17 @@ fn changed_range(current: &str, replacement: &str) -> (usize, usize, usize) {
         .take(maximum_suffix)
         .take_while(|(left, right)| left == right)
         .count();
-    while !current.is_char_boundary(current.len() - suffix) || !replacement.is_char_boundary(replacement.len() - suffix) {
+    while !current.is_char_boundary(current.len() - suffix)
+        || !replacement.is_char_boundary(replacement.len() - suffix)
+    {
         suffix -= 1;
     }
 
-    (prefix, current.len() - prefix - suffix, replacement.len() - suffix)
+    (
+        prefix,
+        current.len() - prefix - suffix,
+        replacement.len() - suffix,
+    )
 }
 
 fn apply_replacement(doc: &Doc, replacement: &str) -> bool {
@@ -80,7 +90,11 @@ fn apply_replacement(doc: &Doc, replacement: &str) -> bool {
         text.remove_range(&mut transaction, start as u32, removed_length as u32);
     }
     if replacement_end > start {
-        text.insert(&mut transaction, start as u32, &replacement[start..replacement_end]);
+        text.insert(
+            &mut transaction,
+            start as u32,
+            &replacement[start..replacement_end],
+        );
     }
     true
 }
@@ -91,7 +105,9 @@ pub fn merge_text_into_blob(stored: Option<&[u8]>, replacement: &str) -> Vec<u8>
         doc.transact_mut().apply_update(update);
     }
     apply_replacement(&doc, replacement);
-    let encoded = doc.transact().encode_state_as_update_v1(&StateVector::default());
+    let encoded = doc
+        .transact()
+        .encode_state_as_update_v1(&StateVector::default());
     encoded
 }
 
@@ -113,11 +129,19 @@ pub async fn replace_text(state: &AppState, room_id: &str, replacement: &str) ->
     true
 }
 
-pub async fn store_text(state: &AppState, room_id: &str, stored: Option<&[u8]>, replacement: &str) -> Vec<u8> {
+pub async fn store_text(
+    state: &AppState,
+    room_id: &str,
+    stored: Option<&[u8]>,
+    replacement: &str,
+) -> Vec<u8> {
     if replace_text(state, room_id, replacement).await {
         if let Some(awareness) = room(state, room_id).await {
             let awareness = awareness.read().await;
-            let encoded = awareness.doc().transact().encode_state_as_update_v1(&StateVector::default());
+            let encoded = awareness
+                .doc()
+                .transact()
+                .encode_state_as_update_v1(&StateVector::default());
             return encoded;
         }
     }

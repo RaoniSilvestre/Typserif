@@ -1,13 +1,12 @@
-use axum::{extract::State, http::StatusCode, Json};
+use axum::{Json, extract::State, http::StatusCode};
 use axum_extra::extract::cookie::CookieJar;
 use uuid::Uuid;
 
-
-use crate::{
-    accounts::models::{SetupRequest, SetupStatus, User},
-    AppState,
-};
 use crate::db::sql;
+use crate::{
+    AppState,
+    accounts::models::{SetupRequest, SetupStatus, User},
+};
 
 async fn has_users(state: &AppState) -> Result<bool, (StatusCode, String)> {
     let (user_count,): (i64,) = sqlx::query_as(sql("SELECT COUNT(*) FROM users"))
@@ -22,7 +21,9 @@ pub async fn setup_status(
 ) -> Result<Json<SetupStatus>, (StatusCode, String)> {
     Ok(Json(SetupStatus {
         needs_setup: !has_users(&state).await?,
-        registration_enabled: crate::accounts::policy::load_policy(&state).await.registration_enabled,
+        registration_enabled: crate::accounts::policy::load_policy(&state)
+            .await
+            .registration_enabled,
     }))
 }
 
@@ -33,11 +34,17 @@ pub async fn run_setup(
     Json(payload): Json<SetupRequest>,
 ) -> Result<(CookieJar, Json<User>), (StatusCode, String)> {
     if has_users(&state).await? {
-        return Err((StatusCode::FORBIDDEN, "Setup has already been completed".to_string()));
+        return Err((
+            StatusCode::FORBIDDEN,
+            "Setup has already been completed".to_string(),
+        ));
     }
 
     if payload.username.is_empty() || payload.password.is_empty() || payload.email.is_empty() {
-        return Err((StatusCode::BAD_REQUEST, "Username, email, and password cannot be empty".to_string()));
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "Username, email, and password cannot be empty".to_string(),
+        ));
     }
     crate::accounts::passwords::check_account_password(&state, &payload.password).await?;
 

@@ -1,14 +1,14 @@
+use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
-use axum::Json;
 use axum_extra::extract::cookie::SignedCookieJar;
 use serde::{Deserialize, Serialize};
 
+use crate::AppState;
 use crate::accounts::auth_settings::{self, AuthSettings};
 use crate::accounts::client_info::ClientInfo;
 use crate::admin::{audit, users::require_admin};
 use crate::email::EmailStatus;
-use crate::AppState;
 
 type ApiError = (StatusCode, String);
 
@@ -90,7 +90,15 @@ pub async fn update_authentication(
 ) -> Result<Json<AuthenticationOverview>, ApiError> {
     let admin_id = require_admin(&state, &jar).await?;
     auth_settings::save(&state, &payload).await?;
-    audit::record(&state, &admin_id, &client, "settings.authentication", "", &describe(&payload)).await;
+    audit::record(
+        &state,
+        &admin_id,
+        &client,
+        "settings.authentication",
+        "",
+        &describe(&payload),
+    )
+    .await;
     Ok(Json(overview(&state).await))
 }
 
@@ -113,7 +121,13 @@ pub async fn send_test_email(
 
     state
         .mailer
-        .send(&recipient, crate::email::messages::test_message(&crate::email::brand::load(&state).await, &admin.username))
+        .send(
+            &recipient,
+            crate::email::messages::test_message(
+                &crate::email::brand::load(&state).await,
+                &admin.username,
+            ),
+        )
         .await
         .map_err(|error| (StatusCode::BAD_GATEWAY, format!("Sending failed: {error}")))?;
 

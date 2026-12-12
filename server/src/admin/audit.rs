@@ -1,15 +1,15 @@
+use axum::Json;
 use axum::extract::{Query, State};
 use axum::http::StatusCode;
-use axum::Json;
 use axum_extra::extract::cookie::SignedCookieJar;
 use serde::{Deserialize, Serialize};
 use sqlx::FromRow;
 use uuid::Uuid;
 
+use crate::AppState;
 use crate::accounts::client_info::ClientInfo;
 use crate::admin::users::require_admin;
 use crate::db::{sql, timestamp_now};
-use crate::AppState;
 
 const DEFAULT_PAGE_SIZE: i64 = 50;
 const MAX_PAGE_SIZE: i64 = 200;
@@ -43,15 +43,23 @@ fn optional_text(value: &str) -> Option<&str> {
     Some(value.trim()).filter(|text| !text.is_empty())
 }
 
-pub async fn record(state: &AppState, actor_id: &str, client: &ClientInfo, action: &str, target: &str, details: &str) {
-    let actor_name = sqlx::query_as::<_, (String,)>(sql("SELECT username FROM users WHERE id = $1"))
-        .bind(actor_id)
-        .fetch_optional(&state.db)
-        .await
-        .ok()
-        .flatten()
-        .map(|(username,)| username)
-        .unwrap_or_else(|| "unknown".to_string());
+pub async fn record(
+    state: &AppState,
+    actor_id: &str,
+    client: &ClientInfo,
+    action: &str,
+    target: &str,
+    details: &str,
+) {
+    let actor_name =
+        sqlx::query_as::<_, (String,)>(sql("SELECT username FROM users WHERE id = $1"))
+            .bind(actor_id)
+            .fetch_optional(&state.db)
+            .await
+            .ok()
+            .flatten()
+            .map(|(username,)| username)
+            .unwrap_or_else(|| "unknown".to_string());
 
     let inserted = sqlx::query(sql(
         "INSERT INTO audit_log (id, actor_id, actor_name, action, target, details, ip_address, created_at) \
@@ -80,8 +88,14 @@ pub async fn list_entries(
 ) -> Result<Json<AuditPage>, (StatusCode, String)> {
     require_admin(&state, &jar).await?;
 
-    let limit = query.limit.unwrap_or(DEFAULT_PAGE_SIZE).clamp(1, MAX_PAGE_SIZE);
-    let before = query.before.filter(|value| !value.is_empty()).unwrap_or_else(|| "9999-12-31 23:59:59".to_string());
+    let limit = query
+        .limit
+        .unwrap_or(DEFAULT_PAGE_SIZE)
+        .clamp(1, MAX_PAGE_SIZE);
+    let before = query
+        .before
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| "9999-12-31 23:59:59".to_string());
     let action_prefix = format!("{}%", query.action.unwrap_or_default().trim());
 
     let entries = sqlx::query_as::<_, AuditEntry>(sql(
@@ -101,5 +115,8 @@ pub async fn list_entries(
         None
     };
 
-    Ok(Json(AuditPage { entries, next_before }))
+    Ok(Json(AuditPage {
+        entries,
+        next_before,
+    }))
 }

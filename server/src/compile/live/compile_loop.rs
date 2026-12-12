@@ -9,13 +9,13 @@ use super::drawing::{self, LiveCompile, LiveInput};
 use super::inputs::{self, Drafts, LiveBase, Prepared, Texts};
 use super::pages::{self, DrawnPages};
 use super::session::{PreviewState, Snapshot};
-use super::thumbnails::{sleep_until, ThumbnailSaver};
+use super::thumbnails::{ThumbnailSaver, sleep_until};
 use super::{LiveTarget, Viewer};
-use crate::compile::handlers::{failure_diagnostics, single_error, Diagnostic};
+use crate::AppState;
+use crate::compile::handlers::{Diagnostic, failure_diagnostics, single_error};
 use crate::compile::prepared_files::SourceCache;
 use crate::compile::render::RenderFailure;
 use crate::metrics::{self, Metric};
-use crate::AppState;
 
 const BUSY_RETRY: Duration = Duration::from_secs(1);
 const LATEX_SETTLE: Duration = Duration::from_millis(1500);
@@ -111,7 +111,10 @@ impl CompileLoop {
         let mut load_time = started.elapsed();
         let mut result = self.render(texts).await;
 
-        let base_is_old = self.base.as_ref().is_some_and(|base| base.age() > FAILED_BASE_MAX_AGE);
+        let base_is_old = self
+            .base
+            .as_ref()
+            .is_some_and(|base| base.age() > FAILED_BASE_MAX_AGE);
         if matches!(result, Err(RenderFailure::Typst(_))) && !reloaded && base_is_old {
             let reload_started = Instant::now();
             let Some(texts) = self.load_base(drafts).await else {
@@ -133,7 +136,10 @@ impl CompileLoop {
     }
 
     async fn texts_for_kept_base(&self, drafts: Option<Drafts>) -> Option<Texts> {
-        let base = self.base.as_ref().filter(|base| base.age() < BASE_MAX_AGE)?;
+        let base = self
+            .base
+            .as_ref()
+            .filter(|base| base.age() < BASE_MAX_AGE)?;
         let texts = base.current_texts(&self.state, drafts).await;
         base.still_matches(&texts).then_some(texts)
     }
@@ -150,7 +156,11 @@ impl CompileLoop {
         };
         match base.with_texts(texts) {
             Prepared::Typst(files) => {
-                let input = LiveInput { entrypoint: base.entrypoint.clone(), files, sources: self.sources.clone() };
+                let input = LiveInput {
+                    entrypoint: base.entrypoint.clone(),
+                    files,
+                    sources: self.sources.clone(),
+                };
                 drawing::compile(input, self.drawn.keys().copied().collect()).await
             }
             Prepared::Latex(input) => drawing::compile_latex(input).await,
@@ -158,13 +168,24 @@ impl CompileLoop {
     }
 
     fn entrypoint(&self) -> String {
-        self.base.as_ref().map(|base| base.entrypoint.clone()).unwrap_or_default()
+        self.base
+            .as_ref()
+            .map(|base| base.entrypoint.clone())
+            .unwrap_or_default()
     }
 
     async fn publish_pages(&mut self, live: LiveCompile) {
-        let LiveCompile { pages, stats, notes, compiled, .. } = live;
+        let LiveCompile {
+            pages,
+            stats,
+            notes,
+            compiled,
+            ..
+        } = live;
         let drawn = std::mem::take(&mut self.drawn);
-        let Ok((entries, drawn)) = tokio::task::spawn_blocking(move || pages::assemble(pages, drawn)).await else {
+        let Ok((entries, drawn)) =
+            tokio::task::spawn_blocking(move || pages::assemble(pages, drawn)).await
+        else {
             self.publish_errors(single_error("Compilation stopped unexpectedly"));
             return;
         };
@@ -174,7 +195,11 @@ impl CompileLoop {
         if let (Some(target), Some(first_page)) = (thumbnail_target, entries.first()) {
             self.thumbnail.offer(target, &first_page.svg);
         }
-        let unchanged_pages = self.latest.as_ref().filter(|latest| pages::same_pages(&latest.pages, &entries)).map(|latest| latest.pages.clone());
+        let unchanged_pages = self
+            .latest
+            .as_ref()
+            .filter(|latest| pages::same_pages(&latest.pages, &entries))
+            .map(|latest| latest.pages.clone());
         let pages = unchanged_pages.unwrap_or_else(|| {
             self.pages_version += 1;
             Arc::new(entries)
@@ -197,7 +222,10 @@ impl CompileLoop {
             version: 0,
             pages_version: self.pages_version,
             entrypoint: self.entrypoint(),
-            pages: previous.as_ref().map(|latest| latest.pages.clone()).unwrap_or_default(),
+            pages: previous
+                .as_ref()
+                .map(|latest| latest.pages.clone())
+                .unwrap_or_default(),
             stats: previous.as_ref().and_then(|latest| latest.stats.clone()),
             notes: previous.as_ref().and_then(|latest| latest.notes.clone()),
             errors,

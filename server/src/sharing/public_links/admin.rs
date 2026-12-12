@@ -1,15 +1,15 @@
+use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
-use axum::Json;
 use axum_extra::extract::cookie::SignedCookieJar;
 use serde::Serialize;
 
-use super::policy::{load_policy, PublicLinkPolicy};
-use super::{all_links, cache, internal_error, ApiError, PublicLinkView};
+use super::policy::{PublicLinkPolicy, load_policy};
+use super::{ApiError, PublicLinkView, all_links, cache, internal_error};
+use crate::AppState;
 use crate::accounts::client_info::ClientInfo;
 use crate::admin::users::require_admin;
 use crate::db::sql;
-use crate::AppState;
 
 #[derive(Serialize)]
 pub struct PublicLinkOverview {
@@ -17,9 +17,15 @@ pub struct PublicLinkOverview {
     pub links: Vec<PublicLinkView>,
 }
 
-pub async fn overview(State(state): State<AppState>, jar: SignedCookieJar) -> Result<Json<PublicLinkOverview>, ApiError> {
+pub async fn overview(
+    State(state): State<AppState>,
+    jar: SignedCookieJar,
+) -> Result<Json<PublicLinkOverview>, ApiError> {
     require_admin(&state, &jar).await?;
-    Ok(Json(PublicLinkOverview { policy: load_policy(&state).await, links: all_links(&state).await? }))
+    Ok(Json(PublicLinkOverview {
+        policy: load_policy(&state).await,
+        links: all_links(&state).await?,
+    }))
 }
 
 pub async fn delete_link(

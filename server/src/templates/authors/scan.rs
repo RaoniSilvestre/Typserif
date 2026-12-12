@@ -23,8 +23,18 @@ fn string_end(bytes: &[u8], start: usize) -> usize {
 
 fn comment_end(bytes: &[u8], start: usize) -> Option<usize> {
     match bytes.get(start..start + 2)? {
-        b"//" => Some(bytes[start..].iter().position(|byte| *byte == b'\n').map_or(bytes.len(), |offset| start + offset)),
-        b"/*" => Some(bytes[start + 2..].windows(2).position(|pair| pair == b"*/").map_or(bytes.len(), |offset| start + 2 + offset + 2)),
+        b"//" => Some(
+            bytes[start..]
+                .iter()
+                .position(|byte| *byte == b'\n')
+                .map_or(bytes.len(), |offset| start + offset),
+        ),
+        b"/*" => Some(
+            bytes[start + 2..]
+                .windows(2)
+                .position(|pair| pair == b"*/")
+                .map_or(bytes.len(), |offset| start + 2 + offset + 2),
+        ),
         _ => None,
     }
 }
@@ -71,7 +81,12 @@ pub fn matching_close(text: &str, open_index: usize) -> Option<usize> {
 }
 
 fn skip_spaces(bytes: &[u8], mut index: usize) -> usize {
-    while index < bytes.len() && (bytes[index] == b' ' || bytes[index] == b'\t' || bytes[index] == b'\n' || bytes[index] == b'\r') {
+    while index < bytes.len()
+        && (bytes[index] == b' '
+            || bytes[index] == b'\t'
+            || bytes[index] == b'\n'
+            || bytes[index] == b'\r')
+    {
         index += 1;
     }
     index
@@ -85,16 +100,24 @@ pub fn value_end(text: &str, start: usize) -> Option<usize> {
     }
 }
 
-fn field_value_start(text: &str, name_end: usize, inside_parentheses: bool, after_let: bool) -> Option<usize> {
+fn field_value_start(
+    text: &str,
+    name_end: usize,
+    inside_parentheses: bool,
+    after_let: bool,
+) -> Option<usize> {
     let bytes = text.as_bytes();
     let separator = skip_spaces(bytes, name_end);
     let is_named_argument = inside_parentheses && bytes.get(separator) == Some(&b':');
-    let is_binding = after_let && bytes.get(separator) == Some(&b'=') && bytes.get(separator + 1) != Some(&b'=');
+    let is_binding =
+        after_let && bytes.get(separator) == Some(&b'=') && bytes.get(separator + 1) != Some(&b'=');
     (is_named_argument || is_binding).then(|| skip_spaces(bytes, separator + 1))
 }
 
 fn follows_let(text: &str, name_start: usize) -> bool {
-    text[..name_start].trim_end_matches([' ', '\t']).ends_with("let")
+    text[..name_start]
+        .trim_end_matches([' ', '\t'])
+        .ends_with("let")
 }
 
 pub fn find_field(text: &str) -> Option<Field> {
@@ -122,16 +145,27 @@ pub fn find_field(text: &str) -> Option<Field> {
             _ if index == 0 || !is_identifier_byte(bytes[index - 1]) => {
                 for name in FIELD_NAMES {
                     let name_end = index + name.len();
-                    let matches_name = bytes[index..].starts_with(name.as_bytes()) && bytes.get(name_end).is_none_or(|next| !is_identifier_byte(*next));
+                    let matches_name = bytes[index..].starts_with(name.as_bytes())
+                        && bytes
+                            .get(name_end)
+                            .is_none_or(|next| !is_identifier_byte(*next));
                     if !matches_name {
                         continue;
                     }
                     let inside_parentheses = stack.last() == Some(&b')');
-                    let Some(value_start) = field_value_start(text, name_end, inside_parentheses, follows_let(text, index)) else {
+                    let Some(value_start) = field_value_start(
+                        text,
+                        name_end,
+                        inside_parentheses,
+                        follows_let(text, index),
+                    ) else {
                         continue;
                     };
                     if let Some(value_end) = value_end(text, value_start) {
-                        return Some(Field { value_start, value_end });
+                        return Some(Field {
+                            value_start,
+                            value_end,
+                        });
                     }
                 }
             }
@@ -170,7 +204,11 @@ pub fn split_top_level(inner: &str) -> Vec<&str> {
         index += 1;
     }
     parts.push(&inner[part_start..]);
-    parts.into_iter().map(without_leading_comments).filter(|part| !part.is_empty()).collect()
+    parts
+        .into_iter()
+        .map(without_leading_comments)
+        .filter(|part| !part.is_empty())
+        .collect()
 }
 
 pub fn without_leading_comments(part: &str) -> &str {

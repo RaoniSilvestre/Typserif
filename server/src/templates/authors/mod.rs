@@ -2,7 +2,10 @@ mod scan;
 
 use serde::Deserialize;
 
-use scan::{find_field, matching_close, split_top_level, value_end, without_comments, without_leading_comments};
+use scan::{
+    find_field, matching_close, split_top_level, value_end, without_comments,
+    without_leading_comments,
+};
 
 #[derive(Deserialize, Clone)]
 pub struct TemplateAuthor {
@@ -26,12 +29,21 @@ enum AuthorField {
 }
 
 fn author_field(key: &str) -> Option<AuthorField> {
-    let normalized = key.trim().trim_matches('"').to_ascii_lowercase().replace('_', "-");
+    let normalized = key
+        .trim()
+        .trim_matches('"')
+        .to_ascii_lowercase()
+        .replace('_', "-");
     let field = match normalized.as_str() {
         "name" | "full-name" | "fullname" | "author" => AuthorField::Name,
-        "given" | "given-name" | "given-names" | "first" | "first-name" | "firstname" => AuthorField::GivenNames,
-        "family" | "family-name" | "last" | "last-name" | "lastname" | "surname" => AuthorField::FamilyName,
-        "affiliation" | "affiliations" | "organization" | "organisation" | "institution" | "institute" | "university" | "org" | "company" => AuthorField::Affiliation,
+        "given" | "given-name" | "given-names" | "first" | "first-name" | "firstname" => {
+            AuthorField::GivenNames
+        }
+        "family" | "family-name" | "last" | "last-name" | "lastname" | "surname" => {
+            AuthorField::FamilyName
+        }
+        "affiliation" | "affiliations" | "organization" | "organisation" | "institution"
+        | "institute" | "university" | "org" | "company" => AuthorField::Affiliation,
         "department" | "dept" => AuthorField::Department,
         "email" | "mail" | "e-mail" => AuthorField::Email,
         "orcid" | "orcid-id" => AuthorField::Orcid,
@@ -70,8 +82,14 @@ fn content_block(text: &str) -> String {
     let escaped: String = text
         .chars()
         .flat_map(|character| {
-            let needs_escape = matches!(character, '\\' | '#' | '*' | '_' | '[' | ']' | '$' | '@' | '<' | '>' | '~' | '`');
-            needs_escape.then_some('\\').into_iter().chain(std::iter::once(character))
+            let needs_escape = matches!(
+                character,
+                '\\' | '#' | '*' | '_' | '[' | ']' | '$' | '@' | '<' | '>' | '~' | '`'
+            );
+            needs_escape
+                .then_some('\\')
+                .into_iter()
+                .chain(std::iter::once(character))
         })
         .collect();
     format!("[{escaped}]")
@@ -107,7 +125,8 @@ fn render_dictionary(entries: &[(String, String)], author: &TemplateAuthor) -> S
     let fields: Vec<String> = entries
         .iter()
         .map(|(key, expression)| {
-            let filled = author_field(key).and_then(|field| same_form(expression, &author.value(&field)));
+            let filled =
+                author_field(key).and_then(|field| same_form(expression, &author.value(&field)));
             format!("{key}: {}", filled.unwrap_or_else(|| expression.clone()))
         })
         .collect();
@@ -121,11 +140,19 @@ fn line_indent(text: &str, position: usize) -> &str {
 }
 
 fn render_list(items: Vec<String>, outer_indent: &str, item_indent: &str) -> String {
-    let body: String = items.iter().map(|item| format!("{item_indent}{item},\n")).collect();
+    let body: String = items
+        .iter()
+        .map(|item| format!("{item_indent}{item},\n"))
+        .collect();
     format!("(\n{body}{outer_indent})")
 }
 
-fn fill_list(source: &str, value_start: usize, value: &str, authors: &[TemplateAuthor]) -> Option<String> {
+fn fill_list(
+    source: &str,
+    value_start: usize,
+    value: &str,
+    authors: &[TemplateAuthor],
+) -> Option<String> {
     let inner = &value[1..value.len() - 1];
     let first = without_leading_comments(split_top_level(inner).into_iter().next()?);
     let outer_indent = line_indent(source, value_start);
@@ -140,23 +167,42 @@ fn fill_list(source: &str, value_start: usize, value: &str, authors: &[TemplateA
         b'(' => {
             let close = matching_close(first, 0)?;
             let entries = dictionary_entries(&first[..=close])?;
-            if !entries.iter().any(|(key, _)| matches!(author_field(key), Some(AuthorField::Name | AuthorField::FamilyName))) {
+            if !entries.iter().any(|(key, _)| {
+                matches!(
+                    author_field(key),
+                    Some(AuthorField::Name | AuthorField::FamilyName)
+                )
+            }) {
                 return None;
             }
-            authors.iter().map(|author| render_dictionary(&entries, author)).collect()
+            authors
+                .iter()
+                .map(|author| render_dictionary(&entries, author))
+                .collect()
         }
-        b'"' | b'[' => authors.iter().map(|author| same_form(first, author.name.trim())).collect::<Option<_>>()?,
+        b'"' | b'[' => authors
+            .iter()
+            .map(|author| same_form(first, author.name.trim()))
+            .collect::<Option<_>>()?,
         _ => return None,
     };
     Some(render_list(items, outer_indent, &item_indent))
 }
 
 fn joined_names(authors: &[TemplateAuthor]) -> String {
-    authors.iter().map(|author| author.name.trim()).collect::<Vec<_>>().join(", ")
+    authors
+        .iter()
+        .map(|author| author.name.trim())
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 pub fn fill_authors(source: &str, authors: &[TemplateAuthor]) -> Option<String> {
-    let authors: Vec<TemplateAuthor> = authors.iter().filter(|author| !author.name.trim().is_empty()).cloned().collect();
+    let authors: Vec<TemplateAuthor> = authors
+        .iter()
+        .filter(|author| !author.name.trim().is_empty())
+        .cloned()
+        .collect();
     if authors.is_empty() {
         return None;
     }
@@ -170,7 +216,11 @@ pub fn fill_authors(source: &str, authors: &[TemplateAuthor]) -> Option<String> 
         b'[' => content_block(&joined_names(&authors)),
         _ => return None,
     };
-    Some(format!("{}{replacement}{}", &source[..field.value_start], &source[field.value_end..]))
+    Some(format!(
+        "{}{replacement}{}",
+        &source[..field.value_start],
+        &source[field.value_end..]
+    ))
 }
 
 #[cfg(test)]
@@ -193,7 +243,11 @@ mod tests {
     fn fills_dictionary_lists() {
         let source = "#show: paper.with(\n  title: \"Title\",\n  authors: (\n    (name: \"Jane Doe\", affiliation: \"Somewhere\", note: 1),\n    (name: \"John Roe\", affiliation: \"Elsewhere\", note: 2),\n  ),\n)\n";
         let filled = fill_authors(source, &[author("Ada Lovelace", "Analytical Society")]).unwrap();
-        assert!(filled.contains("(name: \"Ada Lovelace\", affiliation: \"Analytical Society\", note: 1),"));
+        assert!(
+            filled.contains(
+                "(name: \"Ada Lovelace\", affiliation: \"Analytical Society\", note: 1),"
+            )
+        );
         assert!(!filled.contains("Jane Doe"));
         assert!(filled.contains("title: \"Title\""));
     }
@@ -201,8 +255,15 @@ mod tests {
     #[test]
     fn fills_plain_strings() {
         let source = "#show: letter.with(author: \"Your Name\", date: today)";
-        let filled = fill_authors(source, &[author("Ada Lovelace", ""), author("Charles Babbage", "")]).unwrap();
-        assert_eq!(filled, "#show: letter.with(author: \"Ada Lovelace, Charles Babbage\", date: today)");
+        let filled = fill_authors(
+            source,
+            &[author("Ada Lovelace", ""), author("Charles Babbage", "")],
+        )
+        .unwrap();
+        assert_eq!(
+            filled,
+            "#show: letter.with(author: \"Ada Lovelace, Charles Babbage\", date: today)"
+        );
     }
 
     #[test]

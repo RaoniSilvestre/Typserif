@@ -1,7 +1,7 @@
 use super::*;
 use crate::accounts::signed_in::{ActingAccount, SignedInUser};
+use crate::packages::imports::{PackageImport, load_version};
 use crate::packages::models::{Package, PublishPackageRequest};
-use crate::packages::imports::{load_version, PackageImport};
 use crate::packages::publish::publish_project;
 
 #[derive(Serialize)]
@@ -21,7 +21,10 @@ pub async fn download_version(
         .ok_or((StatusCode::NOT_FOUND, "Package not found".to_string()))?;
     let mut files: Vec<PackageFileView> = package_files
         .into_iter()
-        .map(|(path, data)| PackageFileView { path, data_base64: BASE64.encode(data) })
+        .map(|(path, data)| PackageFileView {
+            path,
+            data_base64: BASE64.encode(data),
+        })
         .collect();
     files.sort_by(|left, right| left.path.cmp(&right.path));
     Ok(Json(files))

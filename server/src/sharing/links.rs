@@ -1,16 +1,16 @@
+use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
-use axum::Json;
 use axum_extra::extract::cookie::{Cookie, Key, SameSite, SignedCookieJar};
 use serde::{Deserialize, Serialize};
 
+use crate::AppState;
 use crate::accounts::client_info::ClientInfo;
 use crate::accounts::passwords;
 use crate::accounts::signed_in::ActingAccount;
 use crate::db::{sql_owned, timestamp_now};
 use crate::sharing::access::{self, AccessRole, Resource};
 use crate::sharing::team_access::can_manage_sharing;
-use crate::AppState;
 
 const GRANTS_COOKIE: &str = "typserif_links";
 const OLD_GRANTS_COOKIE: &str = "typstdrive_links";
@@ -34,7 +34,10 @@ impl LinkKind {
         match value {
             "document" => Ok(Self::Document),
             "project" => Ok(Self::Project),
-            _ => Err((StatusCode::BAD_REQUEST, "Links can only be made for documents and projects".to_string())),
+            _ => Err((
+                StatusCode::BAD_REQUEST,
+                "Links can only be made for documents and projects".to_string(),
+            )),
         }
     }
 
@@ -97,7 +100,10 @@ pub fn parse_public_role(value: &str) -> Result<Option<String>, ApiError> {
         "editor" => Ok(Some("editor".to_string())),
         "suggester" => Ok(Some("suggester".to_string())),
         "none" | "" => Ok(None),
-        _ => Err((StatusCode::BAD_REQUEST, "Role must be viewer, suggester, editor or none".to_string())),
+        _ => Err((
+            StatusCode::BAD_REQUEST,
+            "Role must be viewer, suggester, editor or none".to_string(),
+        )),
     }
 }
 
@@ -112,10 +118,17 @@ fn is_expired(expires_at: Option<&str>) -> bool {
 
 fn is_granted(item_id: &str, password_hash: &str) -> bool {
     let token = grant_token(item_id, password_hash);
-    LINK_GRANTS.try_with(|grants| grants.contains(&token)).unwrap_or(false)
+    LINK_GRANTS
+        .try_with(|grants| grants.contains(&token))
+        .unwrap_or(false)
 }
 
-pub fn public_access(item_id: &str, public_role: Option<&str>, password_hash: Option<&str>, expires_at: Option<&str>) -> Option<AccessRole> {
+pub fn public_access(
+    item_id: &str,
+    public_role: Option<&str>,
+    password_hash: Option<&str>,
+    expires_at: Option<&str>,
+) -> Option<AccessRole> {
     let role = public_role.and_then(AccessRole::from_share_role)?;
     if is_expired(expires_at) {
         return None;
@@ -129,7 +142,14 @@ pub fn public_access(item_id: &str, public_role: Option<&str>, password_hash: Op
 fn saved_grants(jar: &SignedCookieJar) -> Vec<String> {
     jar.get(GRANTS_COOKIE)
         .or_else(|| jar.get(OLD_GRANTS_COOKIE))
-        .map(|cookie| cookie.value().split(',').filter(|grant| !grant.is_empty()).map(str::to_string).collect())
+        .map(|cookie| {
+            cookie
+                .value()
+                .split(',')
+                .filter(|grant| !grant.is_empty())
+                .map(str::to_string)
+                .collect()
+        })
         .unwrap_or_default()
 }
 
@@ -147,15 +167,33 @@ async fn load_link(state: &AppState, kind: LinkKind, item_id: &str) -> Result<Li
         kind.name_column(),
         kind.table()
     );
-    let row = sqlx::query_as::<_, (String, String, Option<String>, Option<String>, Option<String>)>(sql_owned(statement))
-        .bind(item_id)
-        .fetch_optional(&state.db)
-        .await
-        .map_err(crate::http::server_errors::hidden)?
-        .ok_or((StatusCode::NOT_FOUND, "This link does not exist".to_string()))?;
+    let row = sqlx::query_as::<
+        _,
+        (
+            String,
+            String,
+            Option<String>,
+            Option<String>,
+            Option<String>,
+        ),
+    >(sql_owned(statement))
+    .bind(item_id)
+    .fetch_optional(&state.db)
+    .await
+    .map_err(crate::http::server_errors::hidden)?
+    .ok_or((
+        StatusCode::NOT_FOUND,
+        "This link does not exist".to_string(),
+    ))?;
 
     let (name, owner_id, public_role, password_hash, expires_at) = row;
-    Ok(LinkRow { name, owner_id, public_role, password_hash, expires_at })
+    Ok(LinkRow {
+        name,
+        owner_id,
+        public_role,
+        password_hash,
+        expires_at,
+    })
 }
 
 pub async fn link_status(
@@ -165,14 +203,24 @@ pub async fn link_status(
     let kind = LinkKind::parse(&kind)?;
     let link = load_link(&state, kind, &item_id).await?;
     if link.public_role.is_none() {
-        return Err((StatusCode::NOT_FOUND, "This item is not shared by link".to_string()));
+        return Err((
+            StatusCode::NOT_FOUND,
+            "This item is not shared by link".to_string(),
+        ));
     }
 
     let password_hash = link.password_hash.clone().filter(|hash| !hash.is_empty());
-    let unlocked = password_hash.as_deref().map(|hash| is_granted(&item_id, hash)).unwrap_or(true);
+    let unlocked = password_hash
+        .as_deref()
+        .map(|hash| is_granted(&item_id, hash))
+        .unwrap_or(true);
     let expired = is_expired(link.expires_at.as_deref());
     Ok(Json(LinkStatus {
-        name: if unlocked && !expired { link.name } else { String::new() },
+        name: if unlocked && !expired {
+            link.name
+        } else {
+            String::new()
+        },
         public_role: link.public_role,
         requires_password: password_hash.is_some(),
         expired,
@@ -192,16 +240,25 @@ pub async fn unlock_link(
     let link = load_link(&state, kind, &item_id).await?;
     let password_hash = link.password_hash.filter(|hash| !hash.is_empty());
     let (Some(_), Some(password_hash)) = (&link.public_role, password_hash) else {
-        return Err((StatusCode::BAD_REQUEST, "This link does not need a password".to_string()));
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "This link does not need a password".to_string(),
+        ));
     };
     if is_expired(link.expires_at.as_deref()) {
         return Err((StatusCode::GONE, "This link has expired".to_string()));
     }
 
-    state.login_guard.ensure_allowed(UNLOCK_SCOPE, &item_id, &client.ip_address)?;
+    state
+        .login_guard
+        .ensure_allowed(UNLOCK_SCOPE, &item_id, &client.ip_address)?;
     if !passwords::verify_password(&payload.password, &password_hash).await {
-        let rules = crate::accounts::auth_settings::load(&state).await.lockout_rules();
-        state.login_guard.record_failure(UNLOCK_SCOPE, &item_id, &client.ip_address, rules);
+        let rules = crate::accounts::auth_settings::load(&state)
+            .await
+            .lockout_rules();
+        state
+            .login_guard
+            .record_failure(UNLOCK_SCOPE, &item_id, &client.ip_address, rules);
         return Err((StatusCode::UNAUTHORIZED, "Incorrect password".to_string()));
     }
 
@@ -228,9 +285,15 @@ fn parse_expiry(value: &str) -> Result<Option<String>, ApiError> {
     let parsed = chrono::DateTime::parse_from_rfc3339(value)
         .map(|time| time.with_timezone(&chrono::Utc))
         .or_else(|_| {
-            chrono::NaiveDateTime::parse_from_str(value, "%Y-%m-%dT%H:%M").map(|time| time.and_utc())
+            chrono::NaiveDateTime::parse_from_str(value, "%Y-%m-%dT%H:%M")
+                .map(|time| time.and_utc())
         })
-        .map_err(|_| (StatusCode::BAD_REQUEST, "Expiry must be a date and time".to_string()))?;
+        .map_err(|_| {
+            (
+                StatusCode::BAD_REQUEST,
+                "Expiry must be a date and time".to_string(),
+            )
+        })?;
     Ok(Some(crate::accounts::sessions::format_time(parsed)))
 }
 
@@ -243,7 +306,10 @@ pub async fn update_link(
     let kind = LinkKind::parse(&kind)?;
     let link = load_link(&state, kind, &item_id).await?;
     if !can_manage_sharing(&state, &link.owner_id, &user_id).await {
-        return Err((StatusCode::FORBIDDEN, "Only the owner can change link sharing".to_string()));
+        return Err((
+            StatusCode::FORBIDDEN,
+            "Only the owner can change link sharing".to_string(),
+        ));
     }
 
     let public_role = match payload.public_role.as_deref() {
@@ -253,9 +319,11 @@ pub async fn update_link(
 
     let password_hash = match (&payload.password, payload.remove_password.unwrap_or(false)) {
         (_, true) => None,
-        (Some(password), false) if !password.is_empty() => {
-            Some(passwords::hash_password(password).await.map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error))?)
-        }
+        (Some(password), false) if !password.is_empty() => Some(
+            passwords::hash_password(password)
+                .await
+                .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error))?,
+        ),
         _ => link.password_hash.clone(),
     };
 

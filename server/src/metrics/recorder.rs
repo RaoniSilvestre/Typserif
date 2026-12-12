@@ -56,7 +56,10 @@ fn recorder() -> &'static Recorder {
 }
 
 fn current_minute() -> i64 {
-    let seconds = SystemTime::now().duration_since(UNIX_EPOCH).map(|elapsed| elapsed.as_secs()).unwrap_or(0);
+    let seconds = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_secs())
+        .unwrap_or(0);
     (seconds / 60) as i64
 }
 
@@ -81,20 +84,29 @@ pub fn record_ms(metric: Metric, duration_ms: f64, failed: bool) {
     }
 }
 
-pub async fn timed<T, E>(metric: Metric, work: impl std::future::Future<Output = Result<T, E>>) -> Result<T, E> {
+pub async fn timed<T, E>(
+    metric: Metric,
+    work: impl std::future::Future<Output = Result<T, E>>,
+) -> Result<T, E> {
     let started = Instant::now();
     let result = work.await;
     record(metric, started.elapsed(), result.is_err());
     result
 }
 
-pub fn summaries(window_minutes: i64, minutes_per_point: i64) -> Vec<(&'static str, TimelineSummary)> {
+pub fn summaries(
+    window_minutes: i64,
+    minutes_per_point: i64,
+) -> Vec<(&'static str, TimelineSummary)> {
     let now = current_minute();
     ALL_METRICS
         .iter()
         .filter_map(|metric| {
             let timeline = recorder().timelines[metric.index()].lock().ok()?;
-            Some((metric.key(), timeline.summarize(now, window_minutes, minutes_per_point)))
+            Some((
+                metric.key(),
+                timeline.summarize(now, window_minutes, minutes_per_point),
+            ))
         })
         .collect()
 }

@@ -8,12 +8,20 @@ pub fn parse(text: &str) -> Vec<Mention<'_>> {
     let mut rest = text;
     while let Some(start) = rest.find("@[") {
         let after = &rest[start + 2..];
-        let Some(name_end) = after.find("](") else { break };
+        let Some(name_end) = after.find("](") else {
+            break;
+        };
         let name = &after[..name_end];
         let after_name = &after[name_end + 2..];
-        let Some(id_end) = after_name.find(')') else { break };
+        let Some(id_end) = after_name.find(')') else {
+            break;
+        };
         let user_id = &after_name[..id_end];
-        let valid = !name.is_empty() && !name.contains('\n') && !user_id.is_empty() && user_id.len() <= 64 && !user_id.contains(char::is_whitespace);
+        let valid = !name.is_empty()
+            && !name.contains('\n')
+            && !user_id.is_empty()
+            && user_id.len() <= 64
+            && !user_id.contains(char::is_whitespace);
         if valid {
             found.push(Mention { name, user_id });
             rest = &after_name[id_end + 1..];
@@ -51,6 +59,9 @@ mod tests {
         assert_eq!(found.len(), 2);
         assert_eq!(found[0].user_id, "user-1");
         assert_eq!(found[1].name, "Bo");
-        assert_eq!(plain_text(text), "Hi @Ana Lopez, can @Bo check this? @[broken](");
+        assert_eq!(
+            plain_text(text),
+            "Hi @Ana Lopez, can @Bo check this? @[broken]("
+        );
     }
 }

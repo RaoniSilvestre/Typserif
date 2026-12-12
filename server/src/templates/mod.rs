@@ -27,5 +27,8 @@ fn internal_error(error: impl std::fmt::Display) -> ApiError {
 }
 
 fn unreachable_registry() -> ApiError {
-    (StatusCode::BAD_GATEWAY, "Could not reach Typst Universe. Try again in a moment.".to_string())
+    (
+        StatusCode::BAD_GATEWAY,
+        "Could not reach Typst Universe. Try again in a moment.".to_string(),
+    )
 }

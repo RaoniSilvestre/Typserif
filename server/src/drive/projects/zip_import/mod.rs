@@ -4,7 +4,9 @@ pub mod policy;
 
 use axum::http::StatusCode;
 
-use crate::drive::projects::{encode_text_blob, is_text_path, paths::clean_project_path, project_entrypoint_after_removal};
+use crate::drive::projects::{
+    encode_text_blob, is_text_path, paths::clean_project_path, project_entrypoint_after_removal,
+};
 use crate::templates::create::mime_type;
 
 pub type ApiError = (StatusCode, String);
@@ -28,7 +30,11 @@ pub struct StoredFile {
 
 pub fn project_name(file_name: Option<&str>) -> String {
     let name = file_name.unwrap_or_default().trim();
-    let name = name.strip_suffix(".zip").or_else(|| name.strip_suffix(".ZIP")).unwrap_or(name).trim();
+    let name = name
+        .strip_suffix(".zip")
+        .or_else(|| name.strip_suffix(".ZIP"))
+        .unwrap_or(name)
+        .trim();
     if name.is_empty() {
         return DEFAULT_NAME.to_string();
     }
@@ -41,7 +47,10 @@ pub fn stored_files(files: Vec<ArchiveFile>) -> Vec<StoredFile> {
         let Ok(path) = clean_project_path(&file.path) else {
             continue;
         };
-        if stored.iter().any(|existing| existing.path.eq_ignore_ascii_case(&path)) {
+        if stored
+            .iter()
+            .any(|existing| existing.path.eq_ignore_ascii_case(&path))
+        {
             continue;
         }
         let (kind, content) = if is_text_path(&path) {
@@ -52,7 +61,12 @@ pub fn stored_files(files: Vec<ArchiveFile>) -> Vec<StoredFile> {
         } else {
             ("binary", file.data)
         };
-        stored.push(StoredFile { mime_type: mime_type(&path), path, kind, content });
+        stored.push(StoredFile {
+            mime_type: mime_type(&path),
+            path,
+            kind,
+            content,
+        });
     }
     stored
 }
@@ -77,7 +91,10 @@ mod tests {
     use super::*;
 
     fn file(path: &str, data: &str) -> ArchiveFile {
-        ArchiveFile { path: path.to_string(), data: data.as_bytes().to_vec() }
+        ArchiveFile {
+            path: path.to_string(),
+            data: data.as_bytes().to_vec(),
+        }
     }
 
     #[test]
@@ -89,7 +106,11 @@ mod tests {
 
     #[test]
     fn the_manifest_entrypoint_wins() {
-        let files = vec![file("typst.toml", "[package]\nentrypoint = \"src/lib.typ\"\n"), file("src/lib.typ", "= Hi"), file("main.typ", "")];
+        let files = vec![
+            file("typst.toml", "[package]\nentrypoint = \"src/lib.typ\"\n"),
+            file("src/lib.typ", "= Hi"),
+            file("main.typ", ""),
+        ];
         let declared = declared_entrypoint(&files);
         let stored = stored_files(files);
         assert_eq!(entrypoint(declared, &stored), "src/lib.typ");
@@ -97,7 +118,10 @@ mod tests {
 
     #[test]
     fn text_that_is_not_utf8_is_kept_as_binary() {
-        let stored = stored_files(vec![ArchiveFile { path: "notes.txt".to_string(), data: vec![0xff, 0xfe] }]);
+        let stored = stored_files(vec![ArchiveFile {
+            path: "notes.txt".to_string(),
+            data: vec![0xff, 0xfe],
+        }]);
         assert_eq!(stored[0].kind, "binary");
     }
 }

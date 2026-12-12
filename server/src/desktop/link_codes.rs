@@ -1,16 +1,16 @@
+use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
-use axum::Json;
 use axum_extra::extract::cookie::SignedCookieJar;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use super::session::{ensure_supported_client, issue_device_token, DeviceLoginResponse};
 use super::hash_token;
-use crate::accounts::client_info::ClientInfo;
-use crate::db::sql;
-use crate::accounts::models::User;
+use super::session::{DeviceLoginResponse, ensure_supported_client, issue_device_token};
 use crate::AppState;
+use crate::accounts::client_info::ClientInfo;
+use crate::accounts::models::User;
+use crate::db::sql;
 
 const CODE_ALPHABET: &[u8; 32] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 const CODE_LENGTH: usize = 8;
@@ -66,19 +66,27 @@ fn normalize_code(input: &str) -> String {
         .collect()
 }
 
-pub async fn create_link_code(State(state): State<AppState>, jar: SignedCookieJar) -> Result<Json<LinkCodeResponse>, ApiError> {
+pub async fn create_link_code(
+    State(state): State<AppState>,
+    jar: SignedCookieJar,
+) -> Result<Json<LinkCodeResponse>, ApiError> {
     let user_id = jar
         .get("session_user_id")
         .map(|cookie| cookie.value().to_string())
-        .ok_or((StatusCode::UNAUTHORIZED, "Sign in to link Typst Desktop".to_string()))?;
+        .ok_or((
+            StatusCode::UNAUTHORIZED,
+            "Sign in to link Typst Desktop".to_string(),
+        ))?;
 
     let now = chrono::Utc::now();
-    sqlx::query(sql("DELETE FROM desktop_link_codes WHERE user_id = $1 OR expires_at <= $2"))
-        .bind(&user_id)
-        .bind(timestamp(now))
-        .execute(&state.db)
-        .await
-        .map_err(internal_error)?;
+    sqlx::query(sql(
+        "DELETE FROM desktop_link_codes WHERE user_id = $1 OR expires_at <= $2",
+    ))
+    .bind(&user_id)
+    .bind(timestamp(now))
+    .execute(&state.db)
+    .await
+    .map_err(internal_error)?;
 
     let code = generate_code();
     let expires_at = timestamp(now + chrono::Duration::minutes(CODE_LIFETIME_MINUTES));
@@ -128,18 +136,30 @@ pub async fn exchange_link_code(
     Json(payload): Json<ExchangeRequest>,
 ) -> Result<Json<DeviceLoginResponse>, ApiError> {
     ensure_supported_client(payload.client_version.as_deref())?;
-    state.login_guard.ensure_allowed(LINK_CODE_SCOPE, &client.ip_address, &client.ip_address)?;
+    state
+        .login_guard
+        .ensure_allowed(LINK_CODE_SCOPE, &client.ip_address, &client.ip_address)?;
 
     let code = normalize_code(&payload.code);
     let user_id = match redeem_code(&state, &code).await.map_err(internal_error)? {
         Some(user_id) if code.len() == CODE_LENGTH => user_id,
         _ => {
             let settings = crate::accounts::auth_settings::load(&state).await;
-            state.login_guard.record_failure(LINK_CODE_SCOPE, &client.ip_address, &client.ip_address, settings.lockout_rules());
-            return Err((StatusCode::UNAUTHORIZED, "This code is invalid or has expired. Generate a new one.".to_string()));
+            state.login_guard.record_failure(
+                LINK_CODE_SCOPE,
+                &client.ip_address,
+                &client.ip_address,
+                settings.lockout_rules(),
+            );
+            return Err((
+                StatusCode::UNAUTHORIZED,
+                "This code is invalid or has expired. Generate a new one.".to_string(),
+            ));
         }
     };
-    state.login_guard.record_success(LINK_CODE_SCOPE, &client.ip_address);
+    state
+        .login_guard
+        .record_success(LINK_CODE_SCOPE, &client.ip_address);
 
     let user = sqlx::query_as::<_, User>(sql(
         "SELECT id, username, email, password_hash, is_admin, email_verified FROM users WHERE id = $1",

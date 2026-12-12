@@ -7,14 +7,19 @@ pub struct Entry {
 }
 
 fn escape(text: &str) -> String {
-    text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
 }
 
 pub fn encode_segment(segment: &str) -> String {
     segment
         .bytes()
         .map(|byte| match byte {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' | b'(' | b')' => (byte as char).to_string(),
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' | b'(' | b')' => {
+                (byte as char).to_string()
+            }
             _ => format!("%{byte:02X}"),
         })
         .collect()
@@ -39,9 +44,16 @@ pub fn decode_segment(segment: &str) -> String {
 }
 
 pub fn http_date(timestamp: &str) -> String {
-    chrono::NaiveDateTime::parse_from_str(timestamp.get(..19).unwrap_or(timestamp), "%Y-%m-%d %H:%M:%S")
-        .map(|time| time.format("%a, %d %b %Y %H:%M:%S GMT").to_string())
-        .unwrap_or_else(|_| chrono::Utc::now().format("%a, %d %b %Y %H:%M:%S GMT").to_string())
+    chrono::NaiveDateTime::parse_from_str(
+        timestamp.get(..19).unwrap_or(timestamp),
+        "%Y-%m-%d %H:%M:%S",
+    )
+    .map(|time| time.format("%a, %d %b %Y %H:%M:%S GMT").to_string())
+    .unwrap_or_else(|_| {
+        chrono::Utc::now()
+            .format("%a, %d %b %Y %H:%M:%S GMT")
+            .to_string()
+    })
 }
 
 fn updated_at(resource: &Resource) -> Option<&str> {
@@ -57,9 +69,15 @@ fn updated_at(resource: &Resource) -> Option<&str> {
 
 pub fn content_type(resource: &Resource) -> String {
     match resource {
-        Resource::Document { language, .. } if language.as_deref() == Some(crate::compile::latex::DRAWING_LANGUAGE) => "application/json".to_string(),
+        Resource::Document { language, .. }
+            if language.as_deref() == Some(crate::compile::latex::DRAWING_LANGUAGE) =>
+        {
+            "application/json".to_string()
+        }
         Resource::Document { .. } => "text/plain; charset=utf-8".to_string(),
-        Resource::File { mime_type, .. } | Resource::ProjectFile { mime_type, .. } => mime_type.clone(),
+        Resource::File { mime_type, .. } | Resource::ProjectFile { mime_type, .. } => {
+            mime_type.clone()
+        }
         _ => "httpd/unix-directory".to_string(),
     }
 }
@@ -71,14 +89,25 @@ fn response(entry: &Entry) -> String {
         properties.push_str("<d:resourcetype><d:collection/></d:resourcetype>");
     } else {
         properties.push_str("<d:resourcetype/>");
-        properties.push_str(&format!("<d:getcontenttype>{}</d:getcontenttype>", escape(&content_type(resource))));
+        properties.push_str(&format!(
+            "<d:getcontenttype>{}</d:getcontenttype>",
+            escape(&content_type(resource))
+        ));
         if let Some(size) = entry.size {
             properties.push_str(&format!("<d:getcontentlength>{size}</d:getcontentlength>"));
         }
     }
     if let Some(updated) = updated_at(resource) {
-        properties.push_str(&format!("<d:getlastmodified>{}</d:getlastmodified>", http_date(updated)));
-        properties.push_str(&format!("<d:getetag>\"{}\"</d:getetag>", crate::security::hashing::sha256_hex(format!("{}{updated}", entry.href).as_bytes()).get(..16).unwrap_or_default()));
+        properties.push_str(&format!(
+            "<d:getlastmodified>{}</d:getlastmodified>",
+            http_date(updated)
+        ));
+        properties.push_str(&format!(
+            "<d:getetag>\"{}\"</d:getetag>",
+            crate::security::hashing::sha256_hex(format!("{}{updated}", entry.href).as_bytes())
+                .get(..16)
+                .unwrap_or_default()
+        ));
     }
     format!(
         "<d:response><d:href>{}</d:href><d:propstat><d:prop>{properties}</d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>",
@@ -88,7 +117,9 @@ fn response(entry: &Entry) -> String {
 
 pub fn multistatus(entries: &[Entry]) -> String {
     let body: String = entries.iter().map(response).collect();
-    format!("<?xml version=\"1.0\" encoding=\"utf-8\"?><d:multistatus xmlns:d=\"DAV:\">{body}</d:multistatus>")
+    format!(
+        "<?xml version=\"1.0\" encoding=\"utf-8\"?><d:multistatus xmlns:d=\"DAV:\">{body}</d:multistatus>"
+    )
 }
 
 pub fn empty_proppatch(href: &str) -> String {

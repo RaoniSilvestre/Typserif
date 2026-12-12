@@ -1,33 +1,34 @@
 use std::collections::HashMap;
 
 use axum::{
+    Json,
     extract::{Path, Query, State},
     http::{HeaderMap, StatusCode},
-    Json,
 };
 use axum_extra::extract::cookie::SignedCookieJar;
-use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
+use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use crate::db::sql;
 use crate::sharing::access::AccessRole;
 use crate::{
-    desktop::devices::{notify_devices, DeviceEvent},
-    drive::models::Project, accounts::models::User,
-    drive::projects::{decode_text_blob, encode_text_blob},
     AppState,
+    accounts::models::User,
+    desktop::devices::{DeviceEvent, notify_devices},
+    drive::models::Project,
+    drive::projects::{decode_text_blob, encode_text_blob},
 };
-use crate::db::sql;
 
 pub mod devices;
-pub mod session;
-pub mod link_codes;
-pub mod projects;
-pub mod folders;
 pub mod documents;
 pub mod drawings;
 pub mod files;
+pub mod folders;
+pub mod link_codes;
 pub mod packages;
+pub mod projects;
+pub mod session;
 pub mod spaces;
 pub mod tokens;
 
@@ -40,7 +41,10 @@ const TEXT_EXTENSIONS: [&str; 11] = [
 pub const MIN_DESKTOP_VERSION: &str = "1.0.0";
 
 fn parse_version(version: &str) -> (u32, u32, u32) {
-    let mut parts = version.trim().split('.').map(|part| part.parse::<u32>().unwrap_or(0));
+    let mut parts = version
+        .trim()
+        .split('.')
+        .map(|part| part.parse::<u32>().unwrap_or(0));
     (
         parts.next().unwrap_or(0),
         parts.next().unwrap_or(0),
@@ -59,7 +63,13 @@ pub struct ServerVersionInfo {
     pub features: Vec<&'static str>,
 }
 
-const DESKTOP_FEATURES: [&str; 5] = ["drawings", "references", "fonts", "renames", "drawing-scenes"];
+const DESKTOP_FEATURES: [&str; 5] = [
+    "drawings",
+    "references",
+    "fonts",
+    "renames",
+    "drawing-scenes",
+];
 
 pub async fn version_info() -> Json<ServerVersionInfo> {
     Json(ServerVersionInfo {
@@ -114,11 +124,17 @@ pub async fn authenticate(
 }
 
 pub(crate) async fn device_token_for(state: &AppState, token: &str) -> Option<(String, String)> {
-    let device = tokens::find_device_token(state, &hash_token(token)).await.ok()??;
+    let device = tokens::find_device_token(state, &hash_token(token))
+        .await
+        .ok()??;
     Some((device.id, device.user_id))
 }
 
-pub async fn socket_user(state: &AppState, jar: &SignedCookieJar, params: &HashMap<String, String>) -> (Option<String>, Option<String>) {
+pub async fn socket_user(
+    state: &AppState,
+    jar: &SignedCookieJar,
+    params: &HashMap<String, String>,
+) -> (Option<String>, Option<String>) {
     if let Some(cookie) = jar.get("session_user_id") {
         return (Some(cookie.value().to_string()), None);
     }
@@ -143,11 +159,19 @@ async fn project_with_role(
         .ok_or((StatusCode::NOT_FOUND, "Project not found".to_string()))
 }
 
-async fn readable_project(state: &AppState, project_id: &str, user_id: &str) -> Result<Project, DesktopError> {
+async fn readable_project(
+    state: &AppState,
+    project_id: &str,
+    user_id: &str,
+) -> Result<Project, DesktopError> {
     Ok(project_with_role(state, project_id, user_id).await?.0)
 }
 
-async fn writable_project(state: &AppState, project_id: &str, user_id: &str) -> Result<Project, DesktopError> {
+async fn writable_project(
+    state: &AppState,
+    project_id: &str,
+    user_id: &str,
+) -> Result<Project, DesktopError> {
     let (project, role) = project_with_role(state, project_id, user_id).await?;
     if !role.can_edit() {
         return Err((StatusCode::FORBIDDEN, "Read-only access".to_string()));
@@ -156,13 +180,15 @@ async fn writable_project(state: &AppState, project_id: &str, user_id: &str) -> 
 }
 
 async fn document_owner(state: &AppState, document_id: &str) -> Option<String> {
-    sqlx::query_as::<_, (String,)>(sql("SELECT owner_id FROM documents WHERE id = $1 AND deleted_at IS NULL"))
-        .bind(document_id)
-        .fetch_optional(&state.db)
-        .await
-        .ok()
-        .flatten()
-        .map(|(owner_id,)| owner_id)
+    sqlx::query_as::<_, (String,)>(sql(
+        "SELECT owner_id FROM documents WHERE id = $1 AND deleted_at IS NULL",
+    ))
+    .bind(document_id)
+    .fetch_optional(&state.db)
+    .await
+    .ok()
+    .flatten()
+    .map(|(owner_id,)| owner_id)
 }
 
 async fn owned_folder(
@@ -170,9 +196,9 @@ async fn owned_folder(
     folder_id: &str,
     user_id: &str,
 ) -> Result<(), (StatusCode, String)> {
-    let row = sqlx::query_as::<_, (i64,)>(
-        sql("SELECT COUNT(*) FROM folders WHERE id = $1 AND owner_id = $2 AND deleted_at IS NULL"),
-    )
+    let row = sqlx::query_as::<_, (i64,)>(sql(
+        "SELECT COUNT(*) FROM folders WHERE id = $1 AND owner_id = $2 AND deleted_at IS NULL",
+    ))
     .bind(folder_id)
     .bind(user_id)
     .fetch_one(&state.db)

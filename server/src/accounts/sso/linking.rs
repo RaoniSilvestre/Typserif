@@ -1,23 +1,34 @@
 use uuid::Uuid;
 
 use super::{ExternalProfile, ProviderConfig};
+use crate::AppState;
 use crate::accounts::{auth_settings::AuthSettings, lookup, passwords, usernames::TakenUsernames};
 use crate::db::sql;
-use crate::AppState;
 
 const MAX_USERNAME_ATTEMPTS: u32 = 50;
 
-async fn identity_owner(state: &AppState, provider_id: &str, subject: &str) -> Result<Option<String>, String> {
-    sqlx::query_as::<_, (String,)>(sql("SELECT user_id FROM user_identities WHERE provider = $1 AND subject = $2"))
-        .bind(provider_id)
-        .bind(subject)
-        .fetch_optional(&state.db)
-        .await
-        .map(|row| row.map(|(user_id,)| user_id))
-        .map_err(|error| error.to_string())
+async fn identity_owner(
+    state: &AppState,
+    provider_id: &str,
+    subject: &str,
+) -> Result<Option<String>, String> {
+    sqlx::query_as::<_, (String,)>(sql(
+        "SELECT user_id FROM user_identities WHERE provider = $1 AND subject = $2",
+    ))
+    .bind(provider_id)
+    .bind(subject)
+    .fetch_optional(&state.db)
+    .await
+    .map(|row| row.map(|(user_id,)| user_id))
+    .map_err(|error| error.to_string())
 }
 
-pub async fn attach_identity(state: &AppState, user_id: &str, provider_id: &str, profile: &ExternalProfile) -> Result<(), String> {
+pub async fn attach_identity(
+    state: &AppState,
+    user_id: &str,
+    provider_id: &str,
+    profile: &ExternalProfile,
+) -> Result<(), String> {
     sqlx::query(sql(
         "INSERT INTO user_identities (id, user_id, provider, subject, email, created_at) VALUES ($1, $2, $3, $4, $5, $6)",
     ))
@@ -36,13 +47,23 @@ pub async fn attach_identity(state: &AppState, user_id: &str, provider_id: &str,
 fn clean_username(candidate: &str) -> String {
     let cleaned: String = candidate
         .chars()
-        .filter(|character| character.is_ascii_alphanumeric() || matches!(character, '-' | '_' | '.'))
+        .filter(|character| {
+            character.is_ascii_alphanumeric() || matches!(character, '-' | '_' | '.')
+        })
         .take(40)
         .collect();
-    if cleaned.is_empty() { "user".to_string() } else { cleaned }
+    if cleaned.is_empty() {
+        "user".to_string()
+    } else {
+        cleaned
+    }
 }
 
-async fn available_username(state: &AppState, profile: &ExternalProfile, email: &str) -> Result<String, String> {
+async fn available_username(
+    state: &AppState,
+    profile: &ExternalProfile,
+    email: &str,
+) -> Result<String, String> {
     let base = profile
         .preferred_username
         .as_deref()
@@ -51,19 +72,35 @@ async fn available_username(state: &AppState, profile: &ExternalProfile, email: 
         .map(clean_username)
         .unwrap_or_else(|| "user".to_string());
 
-    let taken = TakenUsernames::load(state, "").await.map_err(|(_, message)| message)?;
+    let taken = TakenUsernames::load(state, "")
+        .await
+        .map_err(|(_, message)| message)?;
     for attempt in 1..=MAX_USERNAME_ATTEMPTS {
-        let candidate = if attempt == 1 { base.clone() } else { format!("{base}{attempt}") };
+        let candidate = if attempt == 1 {
+            base.clone()
+        } else {
+            format!("{base}{attempt}")
+        };
         if !taken.contains(&candidate) {
             return Ok(candidate);
         }
     }
-    Ok(format!("{base}-{}", &Uuid::new_v4().simple().to_string()[..8]))
+    Ok(format!(
+        "{base}-{}",
+        &Uuid::new_v4().simple().to_string()[..8]
+    ))
 }
 
-async fn create_account(state: &AppState, provider: &ProviderConfig, profile: &ExternalProfile, email: &str) -> Result<String, String> {
+async fn create_account(
+    state: &AppState,
+    provider: &ProviderConfig,
+    profile: &ExternalProfile,
+    email: &str,
+) -> Result<String, String> {
     let policy = crate::accounts::policy::load_policy(state).await;
-    policy.check_email_domain(email).map_err(|(_, message)| message)?;
+    policy
+        .check_email_domain(email)
+        .map_err(|(_, message)| message)?;
 
     let user_id = Uuid::new_v4().to_string();
     let username = available_username(state, profile, email).await?;
@@ -96,10 +133,16 @@ pub async fn resolve_account(
 
     let verified_email = profile.email.as_deref().filter(|_| profile.email_verified);
     let Some(email) = verified_email else {
-        return Err(format!("{} did not share a verified email address, so the account could not be matched", provider.name));
+        return Err(format!(
+            "{} did not share a verified email address, so the account could not be matched",
+            provider.name
+        ));
     };
 
-    if let Some(user) = lookup::user_by_email(state, email).await.map_err(|(_, message)| message)? {
+    if let Some(user) = lookup::user_by_email(state, email)
+        .await
+        .map_err(|(_, message)| message)?
+    {
         if !profile.can_match_existing_account {
             return Err(format!(
                 "An account already uses this email address. Sign in to it another way and connect {} in Settings.",
@@ -115,15 +158,26 @@ pub async fn resolve_account(
     }
 
     if !settings.auto_create_accounts {
-        return Err("No account uses this email address. Ask an administrator to create one for you.".to_string());
+        return Err(
+            "No account uses this email address. Ask an administrator to create one for you."
+                .to_string(),
+        );
     }
     create_account(state, provider, profile, email).await
 }
 
-pub async fn link_to_user(state: &AppState, user_id: &str, provider: &ProviderConfig, profile: &ExternalProfile) -> Result<(), String> {
+pub async fn link_to_user(
+    state: &AppState,
+    user_id: &str,
+    provider: &ProviderConfig,
+    profile: &ExternalProfile,
+) -> Result<(), String> {
     match identity_owner(state, &provider.id, &profile.subject).await? {
         Some(owner) if owner == user_id => Ok(()),
-        Some(_) => Err(format!("This {} account is already connected to another user", provider.name)),
+        Some(_) => Err(format!(
+            "This {} account is already connected to another user",
+            provider.name
+        )),
         None => attach_identity(state, user_id, &provider.id, profile).await,
     }
 }

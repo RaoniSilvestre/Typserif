@@ -1,6 +1,6 @@
+use crate::AppState;
 use crate::db::sql;
 use crate::security::sealed_secrets;
-use crate::AppState;
 
 const LEGACY_SEALED_NAME: &str = "totp_secret";
 
@@ -21,7 +21,8 @@ fn resealed(state: &AppState, user_id: &str, sealed: Option<String>) -> Option<S
     if open_secret(state, user_id, &sealed).is_some() {
         return Some(sealed);
     }
-    sealed_secrets::open(&state.key, LEGACY_SEALED_NAME, &sealed).map(|secret| seal_secret(state, user_id, &secret))
+    sealed_secrets::open(&state.key, LEGACY_SEALED_NAME, &sealed)
+        .map(|secret| seal_secret(state, user_id, &secret))
 }
 
 pub async fn reseal_legacy_secrets(state: &AppState) {
@@ -43,12 +44,14 @@ pub async fn reseal_legacy_secrets(state: &AppState) {
         if new_secret == secret && new_setup_secret == setup_secret {
             continue;
         }
-        let updated = sqlx::query(sql("UPDATE users SET totp_secret = $1, totp_setup_secret = $2 WHERE id = $3"))
-            .bind(&new_secret)
-            .bind(&new_setup_secret)
-            .bind(&user_id)
-            .execute(&state.db)
-            .await;
+        let updated = sqlx::query(sql(
+            "UPDATE users SET totp_secret = $1, totp_setup_secret = $2 WHERE id = $3",
+        ))
+        .bind(&new_secret)
+        .bind(&new_setup_secret)
+        .bind(&user_id)
+        .execute(&state.db)
+        .await;
         if let Err(error) = updated {
             tracing::error!("Could not reseal the authenticator secret of {user_id}: {error}");
         }
@@ -63,7 +66,13 @@ mod tests {
     fn binds_secrets_to_their_user() {
         let key = axum_extra::extract::cookie::Key::generate();
         let sealed = sealed_secrets::seal(&key, &sealed_name("alice"), "SECRET");
-        assert_eq!(sealed_secrets::open(&key, &sealed_name("alice"), &sealed).as_deref(), Some("SECRET"));
-        assert_eq!(sealed_secrets::open(&key, &sealed_name("mallory"), &sealed), None);
+        assert_eq!(
+            sealed_secrets::open(&key, &sealed_name("alice"), &sealed).as_deref(),
+            Some("SECRET")
+        );
+        assert_eq!(
+            sealed_secrets::open(&key, &sealed_name("mallory"), &sealed),
+            None
+        );
     }
 }

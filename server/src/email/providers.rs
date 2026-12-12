@@ -23,17 +23,24 @@ fn mailgun_host(region: Option<&str>) -> Result<String, String> {
     match region.unwrap_or("us") {
         "us" => fixed("smtp.mailgun.org"),
         "eu" => fixed("smtp.eu.mailgun.org"),
-        other => Err(format!("SMTP_REGION '{other}' is not a Mailgun region. Use 'us' or 'eu'")),
+        other => Err(format!(
+            "SMTP_REGION '{other}' is not a Mailgun region. Use 'us' or 'eu'"
+        )),
     }
 }
 
 fn ses_host(region: Option<&str>) -> Result<String, String> {
     let region = region.unwrap_or("us-east-1");
-    let valid = !region.is_empty() && region.chars().all(|character| character.is_ascii_alphanumeric() || character == '-');
+    let valid = !region.is_empty()
+        && region
+            .chars()
+            .all(|character| character.is_ascii_alphanumeric() || character == '-');
     if valid {
         Ok(format!("email-smtp.{region}.amazonaws.com"))
     } else {
-        Err(format!("SMTP_REGION '{region}' is not an AWS region such as 'eu-west-1'"))
+        Err(format!(
+            "SMTP_REGION '{region}' is not an AWS region such as 'eu-west-1'"
+        ))
     }
 }
 
@@ -114,7 +121,12 @@ pub fn find_preset(provider: &str, region: Option<&str>) -> Result<ProviderPrese
     let definition = PROVIDERS
         .iter()
         .find(|definition| definition.names.contains(&requested.as_str()))
-        .ok_or_else(|| format!("SMTP_PROVIDER '{provider}' is not known. Use one of: {}", provider_names().join(", ")))?;
+        .ok_or_else(|| {
+            format!(
+                "SMTP_PROVIDER '{provider}' is not known. Use one of: {}",
+                provider_names().join(", ")
+            )
+        })?;
 
     Ok(ProviderPreset {
         label: definition.label,

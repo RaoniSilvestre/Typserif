@@ -8,10 +8,10 @@ use super::compile_loop::CompileLoop;
 use super::inputs::Drafts;
 use super::pages::PageEntry;
 use super::{LiveTarget, Viewer};
+use crate::AppState;
 use crate::compile::compiler::{CompiledDocument, DocumentStats};
 use crate::compile::handlers::Diagnostic;
 use crate::compile::speaker_notes::Note;
-use crate::AppState;
 
 pub struct Snapshot {
     pub version: u64,
@@ -55,11 +55,14 @@ impl CompileSession {
     }
 }
 
-static SHARED_SESSIONS: LazyLock<Mutex<HashMap<String, Weak<CompileSession>>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+static SHARED_SESSIONS: LazyLock<Mutex<HashMap<String, Weak<CompileSession>>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
 
 pub fn shared(state: &AppState, target: &LiveTarget, viewer: &Viewer) -> Arc<CompileSession> {
     let key = format!("{}|{}", target.key(), viewer.group());
-    let mut sessions = SHARED_SESSIONS.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut sessions = SHARED_SESSIONS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     if let Some(existing) = sessions.get(&key).and_then(Weak::upgrade) {
         return existing;
     }
@@ -69,14 +72,28 @@ pub fn shared(state: &AppState, target: &LiveTarget, viewer: &Viewer) -> Arc<Com
     session
 }
 
-pub fn private(state: &AppState, target: &LiveTarget, viewer: &Viewer, drafts: Drafts) -> Arc<CompileSession> {
+pub fn private(
+    state: &AppState,
+    target: &LiveTarget,
+    viewer: &Viewer,
+    drafts: Drafts,
+) -> Arc<CompileSession> {
     Arc::new(start(state, target, viewer, Some(drafts)))
 }
 
-fn start(state: &AppState, target: &LiveTarget, viewer: &Viewer, drafts: Option<Drafts>) -> CompileSession {
+fn start(
+    state: &AppState,
+    target: &LiveTarget,
+    viewer: &Viewer,
+    drafts: Option<Drafts>,
+) -> CompileSession {
     let (states_sender, states) = watch::channel(PreviewState::Starting);
     let (drafts_sender, drafts_receiver) = watch::channel(drafts);
     let compile_loop = CompileLoop::new(state, target, viewer, states_sender, drafts_receiver);
     let task = tokio::spawn(compile_loop.run()).abort_handle();
-    CompileSession { states, drafts: drafts_sender, task }
+    CompileSession {
+        states,
+        drafts: drafts_sender,
+        task,
+    }
 }

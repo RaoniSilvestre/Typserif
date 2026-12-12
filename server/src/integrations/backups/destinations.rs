@@ -23,19 +23,33 @@ pub struct Credentials {
 }
 
 fn host_and_port(url: &str) -> Result<String, String> {
-    let without_scheme = url.split_once("://").map(|(_, rest)| rest).ok_or("The address must start with https://")?;
+    let without_scheme = url
+        .split_once("://")
+        .map(|(_, rest)| rest)
+        .ok_or("The address must start with https://")?;
     let authority = without_scheme.split('/').next().unwrap_or_default();
-    let authority = authority.rsplit_once('@').map(|(_, host)| host).unwrap_or(authority);
+    let authority = authority
+        .rsplit_once('@')
+        .map(|(_, host)| host)
+        .unwrap_or(authority);
     if authority.is_empty() {
         return Err("The address has no server name".to_string());
     }
     let default_port = if url.starts_with("https://") { 443 } else { 80 };
-    let has_port = authority.rsplit_once(':').is_some_and(|(_, port)| port.chars().all(|character| character.is_ascii_digit()));
-    Ok(if has_port { authority.to_string() } else { format!("{authority}:{default_port}") })
+    let has_port = authority
+        .rsplit_once(':')
+        .is_some_and(|(_, port)| port.chars().all(|character| character.is_ascii_digit()));
+    Ok(if has_port {
+        authority.to_string()
+    } else {
+        format!("{authority}:{default_port}")
+    })
 }
 
 pub fn check_public(url: &str) -> Result<(), String> {
-    crate::security::remote_hosts::resolve_remote_host(&host_and_port(url)?).map(|_| ()).map_err(|error| error.to_string())
+    crate::security::remote_hosts::resolve_remote_host(&host_and_port(url)?)
+        .map(|_| ())
+        .map_err(|error| error.to_string())
 }
 
 fn s3_store(location: &S3Location, credentials: &Credentials) -> Result<impl ObjectStore, String> {
@@ -44,7 +58,11 @@ fn s3_store(location: &S3Location, credentials: &Credentials) -> Result<impl Obj
         .with_endpoint(location.endpoint.trim_end_matches('/'))
         .with_allow_http(location.endpoint.starts_with("http://"))
         .with_bucket_name(&location.bucket)
-        .with_region(if location.region.is_empty() { "us-east-1" } else { &location.region })
+        .with_region(if location.region.is_empty() {
+            "us-east-1"
+        } else {
+            &location.region
+        })
         .with_access_key_id(&credentials.username)
         .with_secret_access_key(&credentials.secret)
         .build()
@@ -53,22 +71,41 @@ fn s3_store(location: &S3Location, credentials: &Credentials) -> Result<impl Obj
 
 fn s3_key(location: &S3Location, file_name: &str) -> String {
     let prefix = location.prefix.trim_matches('/');
-    if prefix.is_empty() { file_name.to_string() } else { format!("{prefix}/{file_name}") }
+    if prefix.is_empty() {
+        file_name.to_string()
+    } else {
+        format!("{prefix}/{file_name}")
+    }
 }
 
-pub async fn upload_s3(location: &S3Location, credentials: &Credentials, file_name: &str, data: Vec<u8>, keep: usize) -> Result<(), String> {
+pub async fn upload_s3(
+    location: &S3Location,
+    credentials: &Credentials,
+    file_name: &str,
+    data: Vec<u8>,
+    keep: usize,
+) -> Result<(), String> {
     let store = s3_store(location, credentials)?;
     store
-        .put(&ObjectPath::from(s3_key(location, file_name)), PutPayload::from(data))
+        .put(
+            &ObjectPath::from(s3_key(location, file_name)),
+            PutPayload::from(data),
+        )
         .await
         .map_err(|error| error.to_string())?;
     let prefix = ObjectPath::from(location.prefix.trim_matches('/'));
-    let listing_prefix = if location.prefix.trim_matches('/').is_empty() { None } else { Some(&prefix) };
+    let listing_prefix = if location.prefix.trim_matches('/').is_empty() {
+        None
+    } else {
+        Some(&prefix)
+    };
     let mut names: Vec<ObjectPath> = store
         .list(listing_prefix)
         .filter_map(|entry| async move { entry.ok().map(|meta| meta.location) })
         .filter(|path| {
-            let keep_entry = path.filename().is_some_and(|name| name.starts_with(FILE_PREFIX) && name.ends_with(".zip"));
+            let keep_entry = path
+                .filename()
+                .is_some_and(|name| name.starts_with(FILE_PREFIX) && name.ends_with(".zip"));
             async move { keep_entry }
         })
         .collect()
@@ -91,16 +128,29 @@ fn webdav_agent() -> ureq::Agent {
 }
 
 fn folder_url(url: &str) -> String {
-    if url.ends_with('/') { url.to_string() } else { format!("{url}/") }
+    if url.ends_with('/') {
+        url.to_string()
+    } else {
+        format!("{url}/")
+    }
 }
 
 fn basic_auth(credentials: &Credentials) -> String {
     use base64::Engine as _;
-    format!("Basic {}", base64::engine::general_purpose::STANDARD.encode(format!("{}:{}", credentials.username, credentials.secret)))
+    format!(
+        "Basic {}",
+        base64::engine::general_purpose::STANDARD
+            .encode(format!("{}:{}", credentials.username, credentials.secret))
+    )
 }
 
 fn webdav_listing(agent: &ureq::Agent, folder: &str, authorization: &str) -> Vec<String> {
-    let Ok(response) = agent.request("PROPFIND", folder).set("Authorization", authorization).set("Depth", "1").call() else {
+    let Ok(response) = agent
+        .request("PROPFIND", folder)
+        .set("Authorization", authorization)
+        .set("Depth", "1")
+        .call()
+    else {
         return Vec::new();
     };
     let body = response.into_string().unwrap_or_default();
@@ -108,7 +158,10 @@ fn webdav_listing(agent: &ureq::Agent, folder: &str, authorization: &str) -> Vec
     for part in body.split("href>").skip(1) {
         let href = part.split('<').next().unwrap_or_default();
         if let Some(name) = href.trim_end_matches('/').rsplit('/').next() {
-            if name.starts_with(FILE_PREFIX) && name.ends_with(".zip") && !names.contains(&name.to_string()) {
+            if name.starts_with(FILE_PREFIX)
+                && name.ends_with(".zip")
+                && !names.contains(&name.to_string())
+            {
                 names.push(name.to_string());
             }
         }
@@ -116,7 +169,13 @@ fn webdav_listing(agent: &ureq::Agent, folder: &str, authorization: &str) -> Vec
     names
 }
 
-pub async fn upload_webdav(url: &str, credentials: &Credentials, file_name: &str, data: Vec<u8>, keep: usize) -> Result<(), String> {
+pub async fn upload_webdav(
+    url: &str,
+    credentials: &Credentials,
+    file_name: &str,
+    data: Vec<u8>,
+    keep: usize,
+) -> Result<(), String> {
     check_public(url)?;
     let folder = folder_url(url);
     let authorization = basic_auth(credentials);
@@ -133,7 +192,10 @@ pub async fn upload_webdav(url: &str, credentials: &Credentials, file_name: &str
         names.sort();
         let surplus = names.len().saturating_sub(keep);
         for name in names.into_iter().take(surplus) {
-            let _ = agent.delete(&format!("{folder}{name}")).set("Authorization", &authorization).call();
+            let _ = agent
+                .delete(&format!("{folder}{name}"))
+                .set("Authorization", &authorization)
+                .call();
         }
         Ok(())
     })
@@ -147,8 +209,14 @@ mod tests {
 
     #[test]
     fn finds_the_host_to_check() {
-        assert_eq!(host_and_port("https://cloud.example.com/remote.php/dav").unwrap(), "cloud.example.com:443");
-        assert_eq!(host_and_port("http://user@10.0.0.1:8080/x").unwrap(), "10.0.0.1:8080");
+        assert_eq!(
+            host_and_port("https://cloud.example.com/remote.php/dav").unwrap(),
+            "cloud.example.com:443"
+        );
+        assert_eq!(
+            host_and_port("http://user@10.0.0.1:8080/x").unwrap(),
+            "10.0.0.1:8080"
+        );
         assert!(host_and_port("cloud.example.com").is_err());
     }
 }

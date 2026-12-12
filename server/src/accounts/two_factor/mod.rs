@@ -6,9 +6,9 @@ pub mod totp;
 use axum::http::StatusCode;
 use serde::Serialize;
 
-use crate::accounts::email_tokens::{self, TokenPurpose, SIGN_IN_CODE_MINUTES};
-use crate::db::sql;
 use crate::AppState;
+use crate::accounts::email_tokens::{self, SIGN_IN_CODE_MINUTES, TokenPurpose};
+use crate::db::sql;
 
 type ApiError = (StatusCode, String);
 
@@ -54,12 +54,14 @@ pub async fn method_of(state: &AppState, user_id: &str) -> Option<Method> {
 }
 
 async fn accepts_authenticator_code(state: &AppState, user_id: &str, code: &str) -> bool {
-    let row = sqlx::query_as::<_, (Option<String>, i64)>(sql("SELECT totp_secret, totp_last_step FROM users WHERE id = $1"))
-        .bind(user_id)
-        .fetch_optional(&state.db)
-        .await
-        .ok()
-        .flatten();
+    let row = sqlx::query_as::<_, (Option<String>, i64)>(sql(
+        "SELECT totp_secret, totp_last_step FROM users WHERE id = $1",
+    ))
+    .bind(user_id)
+    .fetch_optional(&state.db)
+    .await
+    .ok()
+    .flatten();
     let Some((Some(sealed), last_step)) = row else {
         return false;
     };
@@ -69,24 +71,35 @@ async fn accepts_authenticator_code(state: &AppState, user_id: &str, code: &str)
     let Some(step) = totp::matching_step(&secret, code, last_step) else {
         return false;
     };
-    sqlx::query(sql("UPDATE users SET totp_last_step = $1 WHERE id = $2 AND totp_last_step < $1"))
-        .bind(step)
-        .bind(user_id)
-        .execute(&state.db)
-        .await
-        .is_ok_and(|result| result.rows_affected() == 1)
+    sqlx::query(sql(
+        "UPDATE users SET totp_last_step = $1 WHERE id = $2 AND totp_last_step < $1",
+    ))
+    .bind(step)
+    .bind(user_id)
+    .execute(&state.db)
+    .await
+    .is_ok_and(|result| result.rows_affected() == 1)
 }
 
 pub async fn accepts_code(state: &AppState, user_id: &str, code: &str) -> bool {
     let accepted = match method_of(state, user_id).await {
         Some(Method::Totp) => accepts_authenticator_code(state, user_id, code).await,
-        Some(Method::Email) => email_tokens::consume_code(state, user_id, code, TokenPurpose::TwoFactorCode).await.is_some(),
+        Some(Method::Email) => {
+            email_tokens::consume_code(state, user_id, code, TokenPurpose::TwoFactorCode)
+                .await
+                .is_some()
+        }
         None => return false,
     };
     accepted || backup_codes::consume(state, user_id, code).await
 }
 
-pub async fn send_email_code(state: &AppState, user_id: &str, username: &str, email: &str) -> Result<(), ApiError> {
+pub async fn send_email_code(
+    state: &AppState,
+    user_id: &str,
+    username: &str,
+    email: &str,
+) -> Result<(), ApiError> {
     if email_tokens::recently_issued(state, user_id, TokenPurpose::TwoFactorCode).await {
         return Ok(());
     }
@@ -94,10 +107,14 @@ pub async fn send_email_code(state: &AppState, user_id: &str, username: &str, em
         .await
         .map_err(crate::http::server_errors::hidden)?;
     let brand = crate::email::brand::load(state).await;
-    let message = crate::email::messages::sign_in_code(&brand, username, &code, SIGN_IN_CODE_MINUTES);
+    let message =
+        crate::email::messages::sign_in_code(&brand, username, &code, SIGN_IN_CODE_MINUTES);
     state.mailer.send(email, message).await.map_err(|error| {
         tracing::warn!("Two-factor code email to {email} failed: {error}");
-        (StatusCode::BAD_GATEWAY, "The code could not be emailed. Try again later.".to_string())
+        (
+            StatusCode::BAD_GATEWAY,
+            "The code could not be emailed. Try again later.".to_string(),
+        )
     })
 }
 
@@ -129,8 +146,12 @@ pub async fn reset_from_environment(state: &AppState) {
     }
     match crate::accounts::lookup::user_by_email(state, email).await {
         Ok(Some(user)) => match turn_off(state, &user.id).await {
-            Ok(()) => tracing::warn!("Two-factor authentication was turned off for {email} because TWO_FACTOR_RESET_EMAIL is set. Remove it now."),
-            Err((_, message)) => tracing::error!("Could not turn off two-factor authentication for {email}: {message}"),
+            Ok(()) => tracing::warn!(
+                "Two-factor authentication was turned off for {email} because TWO_FACTOR_RESET_EMAIL is set. Remove it now."
+            ),
+            Err((_, message)) => tracing::error!(
+                "Could not turn off two-factor authentication for {email}: {message}"
+            ),
         },
         _ => tracing::warn!("TWO_FACTOR_RESET_EMAIL is set, but no account uses {email}"),
     }

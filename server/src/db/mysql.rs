@@ -1,10 +1,13 @@
 use std::collections::HashMap;
 use std::sync::{LazyLock, Mutex};
 
-static TRANSLATED: LazyLock<Mutex<HashMap<&'static str, &'static str>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+static TRANSLATED: LazyLock<Mutex<HashMap<&'static str, &'static str>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
 
 pub fn translated(query: &'static str) -> &'static str {
-    let mut cache = TRANSLATED.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut cache = TRANSLATED
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     if let Some(existing) = cache.get(query) {
         return existing;
     }
@@ -29,7 +32,10 @@ fn positional_placeholders(query: &str) -> String {
         if character == '\'' {
             inside_quotes = !inside_quotes;
         }
-        if character != '$' || inside_quotes || !characters.peek().is_some_and(|next| next.is_ascii_digit()) {
+        if character != '$'
+            || inside_quotes
+            || !characters.peek().is_some_and(|next| next.is_ascii_digit())
+        {
             output.push(character);
             continue;
         }
@@ -40,7 +46,10 @@ fn positional_placeholders(query: &str) -> String {
             characters.next();
         }
         let number: usize = digits.parse().unwrap_or(0);
-        assert_eq!(number, expected_number, "MySQL needs placeholders numbered once and in order: {query}");
+        assert_eq!(
+            number, expected_number,
+            "MySQL needs placeholders numbered once and in order: {query}"
+        );
         expected_number += 1;
         output.push('?');
     }
@@ -64,7 +73,10 @@ fn upsert_clause(query: &str) -> String {
         return format!("{head}ON DUPLICATE KEY UPDATE {first_column} = {first_column}{rest}");
     }
     if let Some(assignments) = action.strip_prefix("DO UPDATE SET") {
-        return format!("{head}ON DUPLICATE KEY UPDATE{}", excluded_to_values(assignments));
+        return format!(
+            "{head}ON DUPLICATE KEY UPDATE{}",
+            excluded_to_values(assignments)
+        );
     }
     query.to_string()
 }
@@ -75,7 +87,9 @@ fn excluded_to_values(assignments: &str) -> String {
     while let Some(position) = remaining.find("excluded.") {
         output.push_str(&remaining[..position]);
         let after = &remaining[position + "excluded.".len()..];
-        let name_length = after.find(|character: char| !(character.is_ascii_alphanumeric() || character == '_')).unwrap_or(after.len());
+        let name_length = after
+            .find(|character: char| !(character.is_ascii_alphanumeric() || character == '_'))
+            .unwrap_or(after.len());
         output.push_str(&format!("VALUES({})", &after[..name_length]));
         remaining = &after[name_length..];
     }

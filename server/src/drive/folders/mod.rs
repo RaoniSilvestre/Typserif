@@ -1,19 +1,19 @@
 pub mod colors;
 
 use axum::{
-    extract::{Path, State, Query},
-    http::StatusCode,
     Json,
+    extract::{Path, Query, State},
+    http::StatusCode,
 };
 use axum_extra::extract::cookie::SignedCookieJar;
 use serde::Deserialize;
 use uuid::Uuid;
 
-use crate::{
-    drive::models::{Folder, CreateFolderRequest},
-    AppState,
-};
 use crate::db::sql;
+use crate::{
+    AppState,
+    drive::models::{CreateFolderRequest, Folder},
+};
 
 #[derive(Deserialize)]
 pub struct ListFoldersQuery {
@@ -25,7 +25,9 @@ pub async fn list_folders(
     jar: SignedCookieJar,
     Query(query): Query<ListFoldersQuery>,
 ) -> Result<Json<Vec<Folder>>, (StatusCode, String)> {
-    let user_id = jar.get("session_user_id").map(|c| c.value().to_string())
+    let user_id = jar
+        .get("session_user_id")
+        .map(|c| c.value().to_string())
         .ok_or((StatusCode::UNAUTHORIZED, "Not logged in".to_string()))?;
 
     let folders = if let Some(parent_id) = query.parent_id {
@@ -55,7 +57,9 @@ pub async fn list_shared_folders(
     State(state): State<AppState>,
     jar: SignedCookieJar,
 ) -> Result<Json<Vec<Folder>>, (StatusCode, String)> {
-    let user_id = jar.get("session_user_id").map(|c| c.value().to_string())
+    let user_id = jar
+        .get("session_user_id")
+        .map(|c| c.value().to_string())
         .ok_or((StatusCode::UNAUTHORIZED, "Not logged in".to_string()))?;
 
     let folders = sqlx::query_as::<_, Folder>(
@@ -76,13 +80,17 @@ pub async fn create_folder(
     jar: SignedCookieJar,
     Json(payload): Json<CreateFolderRequest>,
 ) -> Result<Json<Folder>, (StatusCode, String)> {
-    let user_id = jar.get("session_user_id").map(|c| c.value().to_string())
+    let user_id = jar
+        .get("session_user_id")
+        .map(|c| c.value().to_string())
         .ok_or((StatusCode::UNAUTHORIZED, "Not logged in".to_string()))?;
     crate::sharing::access::require_owned_folder(&state, &payload.parent_id, &user_id).await?;
 
     let folder_id = Uuid::new_v4().to_string();
 
-    sqlx::query(sql("INSERT INTO folders (id, owner_id, parent_id, name) VALUES ($1, $2, $3, $4)"))
+    sqlx::query(sql(
+        "INSERT INTO folders (id, owner_id, parent_id, name) VALUES ($1, $2, $3, $4)",
+    ))
     .bind(&folder_id)
     .bind(&user_id)
     .bind(&payload.parent_id)
@@ -91,7 +99,9 @@ pub async fn create_folder(
     .await
     .map_err(crate::http::server_errors::hidden)?;
 
-    let folder = sqlx::query_as::<_, Folder>(sql("SELECT id, owner_id, parent_id, name, created_at, color FROM folders WHERE id = $1"))
+    let folder = sqlx::query_as::<_, Folder>(sql(
+        "SELECT id, owner_id, parent_id, name, created_at, color FROM folders WHERE id = $1",
+    ))
     .bind(&folder_id)
     .fetch_one(&state.db)
     .await
@@ -106,10 +116,21 @@ pub async fn delete_folder(
     jar: SignedCookieJar,
     session: Option<axum::Extension<crate::accounts::sessions::ActiveSession>>,
 ) -> Result<StatusCode, (StatusCode, String)> {
-    let user_id = jar.get("session_user_id").map(|c| c.value().to_string())
+    let user_id = jar
+        .get("session_user_id")
+        .map(|c| c.value().to_string())
         .ok_or((StatusCode::UNAUTHORIZED, "Not logged in".to_string()))?;
-    let deleted_by = session.map(|axum::Extension(active)| active.user_id).unwrap_or_else(|| user_id.clone());
-    crate::trash::move_to_trash(&state, crate::trash::TrashKind::Folder, &id, &user_id, &deleted_by).await?;
+    let deleted_by = session
+        .map(|axum::Extension(active)| active.user_id)
+        .unwrap_or_else(|| user_id.clone());
+    crate::trash::move_to_trash(
+        &state,
+        crate::trash::TrashKind::Folder,
+        &id,
+        &user_id,
+        &deleted_by,
+    )
+    .await?;
 
     Ok(StatusCode::NO_CONTENT)
 }
@@ -156,10 +177,14 @@ pub async fn update_folder(
     jar: SignedCookieJar,
     Json(payload): Json<UpdateFolderRequest>,
 ) -> Result<Json<Folder>, (StatusCode, String)> {
-    let user_id = jar.get("session_user_id").map(|c| c.value().to_string())
+    let user_id = jar
+        .get("session_user_id")
+        .map(|c| c.value().to_string())
         .ok_or((StatusCode::UNAUTHORIZED, "Not logged in".to_string()))?;
 
-    sqlx::query(sql("UPDATE folders SET name = $1 WHERE id = $2 AND owner_id = $3"))
+    sqlx::query(sql(
+        "UPDATE folders SET name = $1 WHERE id = $2 AND owner_id = $3",
+    ))
     .bind(&payload.name)
     .bind(&id)
     .bind(&user_id)

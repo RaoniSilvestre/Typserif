@@ -5,8 +5,8 @@ use std::time::Duration;
 use axum::http::StatusCode;
 use serde_json::Value;
 
-use crate::git::file_rules::MAX_FILE_BYTES;
 use crate::git::ApiError;
+use crate::git::file_rules::MAX_FILE_BYTES;
 use crate::security::remote_hosts::resolve_remote_host;
 
 const REQUEST_TIMEOUT_SECONDS: u64 = 120;
@@ -23,15 +23,23 @@ pub struct Client {
 
 fn remote_message(response: ureq::Response) -> String {
     let mut body = String::new();
-    let _ = response.into_reader().take(MAX_ERROR_BODY_BYTES).read_to_string(&mut body);
+    let _ = response
+        .into_reader()
+        .take(MAX_ERROR_BODY_BYTES)
+        .read_to_string(&mut body);
     let parsed: Option<Value> = serde_json::from_str(&body).ok();
-    let message = parsed.as_ref().and_then(|value| value.get("message").or_else(|| value.get("error")));
+    let message = parsed
+        .as_ref()
+        .and_then(|value| value.get("message").or_else(|| value.get("error")));
     let text = match message {
         Some(Value::String(text)) => text.clone(),
         Some(other) => other.to_string(),
         None => String::new(),
     };
-    text.chars().filter(|character| !character.is_control()).take(MAX_MESSAGE_CHARACTERS).collect()
+    text.chars()
+        .filter(|character| !character.is_control())
+        .take(MAX_MESSAGE_CHARACTERS)
+        .collect()
 }
 
 fn shared_agent() -> ureq::Agent {
@@ -49,46 +57,104 @@ fn shared_agent() -> ureq::Agent {
 }
 
 fn status_error(service: &str, code: u16, message: String) -> ApiError {
-    let detail = if message.is_empty() { String::new() } else { format!(" ({message})") };
+    let detail = if message.is_empty() {
+        String::new()
+    } else {
+        format!(" ({message})")
+    };
     match code {
-        401 => (StatusCode::FORBIDDEN, format!("{service} did not accept the access token. Update the token in the Git settings.")),
-        403 => (StatusCode::FORBIDDEN, format!("{service} refused access{detail}. The token needs read and write access to this repository.")),
-        404 => (StatusCode::NOT_FOUND, format!("{service} could not find the repository, branch or folder. Private repositories need an access token.")),
-        409 | 422 => (StatusCode::CONFLICT, format!("{service} rejected the change{detail}. Pull the latest changes and try again.")),
-        429 => (StatusCode::TOO_MANY_REQUESTS, format!("{service} is rate limiting requests. Try again in a minute.")),
-        _ => (StatusCode::BAD_GATEWAY, format!("{service} answered with status {code}{detail}")),
+        401 => (
+            StatusCode::FORBIDDEN,
+            format!(
+                "{service} did not accept the access token. Update the token in the Git settings."
+            ),
+        ),
+        403 => (
+            StatusCode::FORBIDDEN,
+            format!(
+                "{service} refused access{detail}. The token needs read and write access to this repository."
+            ),
+        ),
+        404 => (
+            StatusCode::NOT_FOUND,
+            format!(
+                "{service} could not find the repository, branch or folder. Private repositories need an access token."
+            ),
+        ),
+        409 | 422 => (
+            StatusCode::CONFLICT,
+            format!(
+                "{service} rejected the change{detail}. Pull the latest changes and try again."
+            ),
+        ),
+        429 => (
+            StatusCode::TOO_MANY_REQUESTS,
+            format!("{service} is rate limiting requests. Try again in a minute."),
+        ),
+        _ => (
+            StatusCode::BAD_GATEWAY,
+            format!("{service} answered with status {code}{detail}"),
+        ),
     }
 }
 
 impl Client {
     pub fn new(service: &'static str, base: String, headers: Vec<(&'static str, String)>) -> Self {
-        Self { agent: shared_agent(), base, headers, service }
+        Self {
+            agent: shared_agent(),
+            base,
+            headers,
+            service,
+        }
     }
 
     fn request(&self, method: &str, path: &str) -> ureq::Request {
-        self.headers
-            .iter()
-            .fold(self.agent.request(method, &format!("{}{path}", self.base)), |request, (name, value)| request.set(name, value))
+        self.headers.iter().fold(
+            self.agent.request(method, &format!("{}{path}", self.base)),
+            |request, (name, value)| request.set(name, value),
+        )
     }
 
-    fn finish(&self, result: Result<ureq::Response, ureq::Error>) -> Result<ureq::Response, ApiError> {
+    fn finish(
+        &self,
+        result: Result<ureq::Response, ureq::Error>,
+    ) -> Result<ureq::Response, ApiError> {
         match result {
             Ok(response) if (300..400).contains(&response.status()) => Err((
                 StatusCode::BAD_GATEWAY,
-                format!("{} redirected the request. Use the current address of the repository or server.", self.service),
+                format!(
+                    "{} redirected the request. Use the current address of the repository or server.",
+                    self.service
+                ),
             )),
             Ok(response) => Ok(response),
-            Err(ureq::Error::Status(code, response)) => Err(status_error(self.service, code, remote_message(response))),
-            Err(ureq::Error::Transport(error)) => Err((StatusCode::BAD_GATEWAY, format!("Could not reach {}: {error}", self.service))),
+            Err(ureq::Error::Status(code, response)) => {
+                Err(status_error(self.service, code, remote_message(response)))
+            }
+            Err(ureq::Error::Transport(error)) => Err((
+                StatusCode::BAD_GATEWAY,
+                format!("Could not reach {}: {error}", self.service),
+            )),
         }
     }
 
     fn unreadable(&self) -> ApiError {
-        (StatusCode::BAD_GATEWAY, format!("{} sent an unreadable answer", self.service))
+        (
+            StatusCode::BAD_GATEWAY,
+            format!("{} sent an unreadable answer", self.service),
+        )
     }
 
-    pub fn get(&self, path: &str, extra_headers: &[(&str, &str)]) -> Result<ureq::Response, ApiError> {
-        let request = extra_headers.iter().fold(self.request("GET", path), |request, (name, value)| request.set(name, value));
+    pub fn get(
+        &self,
+        path: &str,
+        extra_headers: &[(&str, &str)],
+    ) -> Result<ureq::Response, ApiError> {
+        let request = extra_headers
+            .iter()
+            .fold(self.request("GET", path), |request, (name, value)| {
+                request.set(name, value)
+            });
         self.finish(request.call())
     }
 
@@ -97,7 +163,9 @@ impl Client {
     }
 
     pub fn get_json(&self, path: &str) -> Result<Value, ApiError> {
-        self.get(path, &[])?.into_json::<Value>().map_err(|_| self.unreadable())
+        self.get(path, &[])?
+            .into_json::<Value>()
+            .map_err(|_| self.unreadable())
     }
 
     pub fn send_json(&self, method: &str, path: &str, body: &Value) -> Result<Value, ApiError> {
@@ -118,14 +186,19 @@ impl Client {
 }
 
 pub fn text_field(value: &Value, pointer: &str) -> Option<String> {
-    value.pointer(pointer).and_then(Value::as_str).map(str::to_string)
+    value
+        .pointer(pointer)
+        .and_then(Value::as_str)
+        .map(str::to_string)
 }
 
 pub fn encode_segment(value: &str) -> String {
     value
         .bytes()
         .map(|byte| match byte {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => (byte as char).to_string(),
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                (byte as char).to_string()
+            }
             _ => format!("%{byte:02X}"),
         })
         .collect()

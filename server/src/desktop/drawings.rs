@@ -1,16 +1,23 @@
+use axum::Json;
 use axum::extract::{Query, State};
 use axum::http::{HeaderMap, StatusCode};
-use axum::Json;
 use serde::Deserialize;
 
+use super::authenticate;
 use super::documents::CloudDocument;
 use super::spaces::readable_space;
-use super::authenticate;
-use crate::db::sql;
 use crate::AppState;
+use crate::db::sql;
 
 type ApiError = (StatusCode, String);
-type SharedRow = (String, String, Option<String>, String, String, Option<String>);
+type SharedRow = (
+    String,
+    String,
+    Option<String>,
+    String,
+    String,
+    Option<String>,
+);
 type OwnedRow = (String, String, Option<String>, String, Option<String>);
 
 #[derive(Deserialize)]
@@ -21,17 +28,39 @@ pub struct DrawingQuery {
 
 fn shared_documents(rows: Vec<SharedRow>) -> Vec<CloudDocument> {
     rows.into_iter()
-        .map(|(id, title, folder_id, updated_at, role, thumbnail_svg)| CloudDocument { id, title, folder_id, role, updated_at, thumbnail_svg })
+        .map(
+            |(id, title, folder_id, updated_at, role, thumbnail_svg)| CloudDocument {
+                id,
+                title,
+                folder_id,
+                role,
+                updated_at,
+                thumbnail_svg,
+            },
+        )
         .collect()
 }
 
 fn owned_documents(rows: Vec<OwnedRow>) -> Vec<CloudDocument> {
     rows.into_iter()
-        .map(|(id, title, folder_id, updated_at, thumbnail_svg)| CloudDocument { id, title, folder_id, role: "owner".to_string(), updated_at, thumbnail_svg })
+        .map(
+            |(id, title, folder_id, updated_at, thumbnail_svg)| CloudDocument {
+                id,
+                title,
+                folder_id,
+                role: "owner".to_string(),
+                updated_at,
+                thumbnail_svg,
+            },
+        )
         .collect()
 }
 
-pub async fn list_drawings(State(state): State<AppState>, headers: HeaderMap, Query(query): Query<DrawingQuery>) -> Result<Json<Vec<CloudDocument>>, ApiError> {
+pub async fn list_drawings(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(query): Query<DrawingQuery>,
+) -> Result<Json<Vec<CloudDocument>>, ApiError> {
     if query.shared == Some(true) {
         let user_id = authenticate(&state, &headers).await?;
         let rows = sqlx::query_as::<_, SharedRow>(sql(

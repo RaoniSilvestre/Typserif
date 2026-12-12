@@ -1,12 +1,12 @@
-use axum::{extract::State, http::StatusCode, Json};
+use axum::{Json, extract::State, http::StatusCode};
 use axum_extra::extract::cookie::SignedCookieJar;
 use serde::{Deserialize, Serialize};
 
-use super::remote::Provider;
 use super::ApiError;
+use super::remote::Provider;
+use crate::AppState;
 use crate::admin::site_settings::{load_settings, save_settings};
 use crate::admin::users::require_admin;
-use crate::AppState;
 
 const ENABLED_KEY: &str = "git.enabled";
 const GENERIC_HOSTS_KEY: &str = "git.generic_hosts_enabled";
@@ -29,14 +29,20 @@ impl GitPolicy {
         if self.enabled {
             Ok(())
         } else {
-            Err((StatusCode::FORBIDDEN, "Git sync is turned off on this server".to_string()))
+            Err((
+                StatusCode::FORBIDDEN,
+                "Git sync is turned off on this server".to_string(),
+            ))
         }
     }
 
     pub fn check_ssh_keys(&self) -> Result<(), ApiError> {
         self.check_enabled()?;
         if !self.ssh_enabled {
-            return Err((StatusCode::FORBIDDEN, "SSH is turned off on this server".to_string()));
+            return Err((
+                StatusCode::FORBIDDEN,
+                "SSH is turned off on this server".to_string(),
+            ));
         }
         Ok(())
     }
@@ -44,10 +50,16 @@ impl GitPolicy {
     pub fn check_provider(&self, provider: Provider) -> Result<(), ApiError> {
         self.check_enabled()?;
         if provider == Provider::Generic && !self.generic_hosts_enabled {
-            return Err((StatusCode::FORBIDDEN, "Only GitHub and GitLab repositories can be linked on this server".to_string()));
+            return Err((
+                StatusCode::FORBIDDEN,
+                "Only GitHub and GitLab repositories can be linked on this server".to_string(),
+            ));
         }
         if provider == Provider::Ssh && !self.ssh_enabled {
-            return Err((StatusCode::FORBIDDEN, "SSH is turned off on this server".to_string()));
+            return Err((
+                StatusCode::FORBIDDEN,
+                "SSH is turned off on this server".to_string(),
+            ));
         }
         Ok(())
     }
@@ -55,15 +67,27 @@ impl GitPolicy {
 
 pub async fn load_policy(state: &AppState) -> GitPolicy {
     let settings = load_settings(state, "git.").await;
-    let flag = |key: &str| settings.get(key).map(|value| value == "true").unwrap_or(true);
-    GitPolicy { enabled: flag(ENABLED_KEY), generic_hosts_enabled: flag(GENERIC_HOSTS_KEY), ssh_enabled: flag(SSH_KEY) }
+    let flag = |key: &str| {
+        settings
+            .get(key)
+            .map(|value| value == "true")
+            .unwrap_or(true)
+    };
+    GitPolicy {
+        enabled: flag(ENABLED_KEY),
+        generic_hosts_enabled: flag(GENERIC_HOSTS_KEY),
+        ssh_enabled: flag(SSH_KEY),
+    }
 }
 
 pub async fn own_policy(State(state): State<AppState>) -> Json<GitPolicy> {
     Json(load_policy(&state).await)
 }
 
-pub async fn get_policy(State(state): State<AppState>, jar: SignedCookieJar) -> Result<Json<GitPolicy>, ApiError> {
+pub async fn get_policy(
+    State(state): State<AppState>,
+    jar: SignedCookieJar,
+) -> Result<Json<GitPolicy>, ApiError> {
     require_admin(&state, &jar).await?;
     Ok(Json(load_policy(&state).await))
 }
@@ -90,7 +114,10 @@ pub async fn update_policy(
         &client,
         "settings.git",
         "",
-        &format!("git sync {}, generic hosts {}, ssh {}", payload.enabled, payload.generic_hosts_enabled, payload.ssh_enabled),
+        &format!(
+            "git sync {}, generic hosts {}, ssh {}",
+            payload.enabled, payload.generic_hosts_enabled, payload.ssh_enabled
+        ),
     )
     .await;
 
@@ -103,22 +130,43 @@ mod tests {
 
     #[test]
     fn ssh_keys_need_git_and_ssh() {
-        let policy = |enabled, ssh_enabled| GitPolicy { enabled, generic_hosts_enabled: true, ssh_enabled };
+        let policy = |enabled, ssh_enabled| GitPolicy {
+            enabled,
+            generic_hosts_enabled: true,
+            ssh_enabled,
+        };
         assert!(policy(true, true).check_ssh_keys().is_ok());
-        assert_eq!(policy(true, false).check_ssh_keys().unwrap_err().0, StatusCode::FORBIDDEN);
-        assert_eq!(policy(false, true).check_ssh_keys().unwrap_err().0, StatusCode::FORBIDDEN);
+        assert_eq!(
+            policy(true, false).check_ssh_keys().unwrap_err().0,
+            StatusCode::FORBIDDEN
+        );
+        assert_eq!(
+            policy(false, true).check_ssh_keys().unwrap_err().0,
+            StatusCode::FORBIDDEN
+        );
     }
 
     #[test]
     fn ssh_provider_follows_ssh_setting() {
-        let policy = |generic_hosts_enabled, ssh_enabled| GitPolicy { enabled: true, generic_hosts_enabled, ssh_enabled };
-        assert_eq!(policy(true, false).check_provider(Provider::Ssh).unwrap_err().0, StatusCode::FORBIDDEN);
+        let policy = |generic_hosts_enabled, ssh_enabled| GitPolicy {
+            enabled: true,
+            generic_hosts_enabled,
+            ssh_enabled,
+        };
+        assert_eq!(
+            policy(true, false)
+                .check_provider(Provider::Ssh)
+                .unwrap_err()
+                .0,
+            StatusCode::FORBIDDEN
+        );
         assert!(policy(false, true).check_provider(Provider::Ssh).is_ok());
     }
 
     #[test]
     fn missing_ssh_flag_defaults_to_on() {
-        let policy: GitPolicy = serde_json::from_str(r#"{"enabled":true,"generic_hosts_enabled":false}"#).unwrap();
+        let policy: GitPolicy =
+            serde_json::from_str(r#"{"enabled":true,"generic_hosts_enabled":false}"#).unwrap();
         assert!(policy.ssh_enabled);
     }
 }

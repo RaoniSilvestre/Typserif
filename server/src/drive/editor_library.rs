@@ -1,12 +1,12 @@
+use crate::accounts::signed_in::SignedInUser;
+use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
-use axum::Json;
-use crate::accounts::signed_in::SignedInUser;
 use serde::Serialize;
 
+use crate::AppState;
 use crate::db::sql;
 use crate::sharing::access::{self, AccessRole};
-use crate::AppState;
 
 type ApiError = (StatusCode, String);
 
@@ -41,7 +41,9 @@ pub async fn list_images(
     SignedInUser(user_id): SignedInUser,
 ) -> Result<Json<Vec<LibraryImage>>, ApiError> {
     let user = Some(user_id);
-    let (document, role) = access::document_role(&state, &document_id, &user).await.ok_or_else(access::forbidden)?;
+    let (document, role) = access::document_role(&state, &document_id, &user)
+        .await
+        .ok_or_else(access::forbidden)?;
 
     type ImageRow = (String, String, String, i64, String, Option<String>, i64);
     let rows: Vec<ImageRow> = sqlx::query_as(sql(
@@ -61,9 +63,17 @@ pub async fn list_images(
     for (id, name, mime_type, size_bytes, owner_id, folder_id, linked) in rows {
         let usable = role == AccessRole::Owner
             || linked != 0
-            || (folder_id.is_some() && access::inherited_role(&state, &folder_id, &owner_id, &user).await.is_some());
+            || (folder_id.is_some()
+                && access::inherited_role(&state, &folder_id, &owner_id, &user)
+                    .await
+                    .is_some());
         if usable {
-            images.push(LibraryImage { id, name, mime_type, size_bytes });
+            images.push(LibraryImage {
+                id,
+                name,
+                mime_type,
+                size_bytes,
+            });
         }
     }
     Ok(Json(images))
@@ -75,7 +85,9 @@ pub async fn list_project_images(
     SignedInUser(user_id): SignedInUser,
 ) -> Result<Json<Vec<LibraryImage>>, ApiError> {
     let user = Some(user_id);
-    let (project, role) = access::project_access(&state, &project_id, &user).await.ok_or_else(access::forbidden)?;
+    let (project, role) = access::project_access(&state, &project_id, &user)
+        .await
+        .ok_or_else(access::forbidden)?;
 
     type ImageRow = (String, String, String, i64, Option<String>);
     let rows: Vec<ImageRow> = sqlx::query_as(sql(
@@ -90,9 +102,17 @@ pub async fn list_project_images(
     let mut images = Vec::new();
     for (id, name, mime_type, size_bytes, folder_id) in rows {
         let usable = role == AccessRole::Owner
-            || (folder_id.is_some() && access::inherited_role(&state, &folder_id, &project.owner_id, &user).await.is_some());
+            || (folder_id.is_some()
+                && access::inherited_role(&state, &folder_id, &project.owner_id, &user)
+                    .await
+                    .is_some());
         if usable {
-            images.push(LibraryImage { id, name, mime_type, size_bytes });
+            images.push(LibraryImage {
+                id,
+                name,
+                mime_type,
+                size_bytes,
+            });
         }
     }
     Ok(Json(images))
@@ -113,7 +133,11 @@ pub async fn list_documents(
     .await
     .map_err(internal_error)?
     .into_iter()
-    .map(|(id, title, updated_at)| LibraryDocument { id, title, updated_at })
+    .map(|(id, title, updated_at)| LibraryDocument {
+        id,
+        title,
+        updated_at,
+    })
     .collect();
     Ok(Json(documents))
 }
@@ -124,11 +148,16 @@ pub async fn document_text(
     SignedInUser(user_id): SignedInUser,
 ) -> Result<Json<DocumentText>, ApiError> {
     let user = Some(user_id);
-    let (document, _) = access::document_role(&state, &document_id, &user).await.ok_or_else(access::forbidden)?;
+    let (document, _) = access::document_role(&state, &document_id, &user)
+        .await
+        .ok_or_else(access::forbidden)?;
     let room_id = crate::realtime::live_documents::document_room(&document_id);
     let text = match crate::realtime::live_documents::live_text(&state, &room_id).await {
         Some(text) => text,
         None => crate::drive::documents::saved_text(&state, &document_id).await,
     };
-    Ok(Json(DocumentText { title: document.title, text }))
+    Ok(Json(DocumentText {
+        title: document.title,
+        text,
+    }))
 }

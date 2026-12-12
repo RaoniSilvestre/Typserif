@@ -1,8 +1,8 @@
 use serde::{Deserialize, Serialize};
 
-use super::palette::{EmailPalette, EmailPalettes, DEFAULT_THEME};
-use crate::admin::site_settings::{load_settings, save_settings};
+use super::palette::{DEFAULT_THEME, EmailPalette, EmailPalettes};
 use crate::AppState;
+use crate::admin::site_settings::{load_settings, save_settings};
 
 const THEME_KEY: &str = "email.theme";
 const MODE_KEY: &str = "email.mode";
@@ -53,7 +53,10 @@ pub async fn palettes_for(state: &AppState, theme: &str) -> Option<EmailPalettes
         return EmailPalettes::builtin(theme);
     };
     let cache = state.themes.read().await;
-    let site_theme = cache.site.iter().find(|site_theme| site_theme.id == theme_id)?;
+    let site_theme = cache
+        .site
+        .iter()
+        .find(|site_theme| site_theme.id == theme_id)?;
     Some(EmailPalettes {
         light: EmailPalette::from_theme(&site_theme.modes.light),
         dark: EmailPalette::from_theme(&site_theme.modes.dark),
@@ -62,12 +65,31 @@ pub async fn palettes_for(state: &AppState, theme: &str) -> Option<EmailPalettes
 
 pub async fn load(state: &AppState) -> EmailAppearance {
     let settings = load_settings(state, "email.").await;
-    let mode = EmailMode::parse(settings.get(MODE_KEY).map(String::as_str).unwrap_or_default());
-    let theme = settings.get(THEME_KEY).cloned().unwrap_or_else(|| DEFAULT_THEME.to_string());
-    let theme = if palettes_for(state, &theme).await.is_some() { theme } else { DEFAULT_THEME.to_string() };
+    let mode = EmailMode::parse(
+        settings
+            .get(MODE_KEY)
+            .map(String::as_str)
+            .unwrap_or_default(),
+    );
+    let theme = settings
+        .get(THEME_KEY)
+        .cloned()
+        .unwrap_or_else(|| DEFAULT_THEME.to_string());
+    let theme = if palettes_for(state, &theme).await.is_some() {
+        theme
+    } else {
+        DEFAULT_THEME.to_string()
+    };
     EmailAppearance { theme, mode }
 }
 
 pub async fn save(state: &AppState, appearance: &EmailAppearance) -> Result<(), sqlx::Error> {
-    save_settings(state, &[(THEME_KEY, appearance.theme.clone()), (MODE_KEY, appearance.mode.as_str().to_string())]).await
+    save_settings(
+        state,
+        &[
+            (THEME_KEY, appearance.theme.clone()),
+            (MODE_KEY, appearance.mode.as_str().to_string()),
+        ],
+    )
+    .await
 }

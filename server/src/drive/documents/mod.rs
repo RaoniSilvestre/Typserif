@@ -2,20 +2,20 @@ pub mod assets;
 pub mod versions;
 
 use axum::{
+    Json,
     extract::{Path, State},
     http::StatusCode,
-    Json,
 };
 use axum_extra::extract::cookie::SignedCookieJar;
 use uuid::Uuid;
 
-use crate::{
-    compile::latex,
-    drive::projects::{decode_text_blob, encode_text_blob},
-    drive::models::{Document, CreateDocumentRequest},
-    AppState,
-};
 use crate::db::sql;
+use crate::{
+    AppState,
+    compile::latex,
+    drive::models::{CreateDocumentRequest, Document},
+    drive::projects::{decode_text_blob, encode_text_blob},
+};
 
 const DOCUMENT_BY_ID: &str = "SELECT id, owner_id, folder_id, title, thumbnail_svg, public_role, created_at, updated_at, language FROM documents WHERE id = $1";
 const OWNED_DOCUMENT: &str = "SELECT id, owner_id, folder_id, title, thumbnail_svg, public_role, created_at, updated_at, language FROM documents WHERE id = $1 AND owner_id = $2 AND deleted_at IS NULL";
@@ -43,16 +43,18 @@ pub async fn list_shared_documents(
     State(state): State<AppState>,
     jar: SignedCookieJar,
 ) -> Result<Json<Vec<Document>>, (StatusCode, String)> {
-    let user_id = jar.get("session_user_id").map(|c| c.value().to_string())
+    let user_id = jar
+        .get("session_user_id")
+        .map(|c| c.value().to_string())
         .ok_or((StatusCode::UNAUTHORIZED, "Not logged in".to_string()))?;
 
-    let docs = sqlx::query_as::<_, Document>(
-        sql("SELECT d.id, d.owner_id, d.folder_id, d.title, d.thumbnail_svg, \
+    let docs = sqlx::query_as::<_, Document>(sql(
+        "SELECT d.id, d.owner_id, d.folder_id, d.title, d.thumbnail_svg, \
          d.public_role, d.created_at, d.updated_at, d.language, c.role as effective_role \
          FROM documents d \
          INNER JOIN collaborators c ON c.document_id = d.id AND c.user_id = $1 \
-         WHERE d.deleted_at IS NULL ORDER BY d.updated_at DESC")
-    )
+         WHERE d.deleted_at IS NULL ORDER BY d.updated_at DESC",
+    ))
     .bind(&user_id)
     .fetch_all(&state.db)
     .await
@@ -66,7 +68,9 @@ pub async fn list_documents(
     State(state): State<AppState>,
     jar: SignedCookieJar,
 ) -> Result<Json<Vec<Document>>, (StatusCode, String)> {
-    let user_id = jar.get("session_user_id").map(|c| c.value().to_string())
+    let user_id = jar
+        .get("session_user_id")
+        .map(|c| c.value().to_string())
         .ok_or((StatusCode::UNAUTHORIZED, "Not logged in".to_string()))?;
 
     let docs = if let Some(folder_id) = query.folder_id {
@@ -98,7 +102,9 @@ pub async fn create_document(
     jar: SignedCookieJar,
     Json(payload): Json<CreateDocumentRequest>,
 ) -> Result<Json<Document>, (StatusCode, String)> {
-    let user_id = jar.get("session_user_id").map(|c| c.value().to_string())
+    let user_id = jar
+        .get("session_user_id")
+        .map(|c| c.value().to_string())
         .ok_or((StatusCode::UNAUTHORIZED, "Not logged in".to_string()))?;
     crate::sharing::access::require_owned_folder(&state, &payload.folder_id, &user_id).await?;
 
@@ -107,7 +113,8 @@ pub async fn create_document(
 
     let content = match payload.content.as_deref() {
         Some(file) if language == latex::DRAWING_LANGUAGE => {
-            crate::drive::drawings::state_from_file(file).map_err(|message| (StatusCode::BAD_REQUEST, message))?
+            crate::drive::drawings::state_from_file(file)
+                .map_err(|message| (StatusCode::BAD_REQUEST, message))?
         }
         initial_text => encode_text_blob(initial_text.unwrap_or(latex::starter_text(language))),
     };
@@ -125,17 +132,22 @@ pub async fn create_document(
     .map_err(crate::http::server_errors::hidden)?;
 
     let doc = sqlx::query_as::<_, Document>(sql(DOCUMENT_BY_ID))
-    .bind(&doc_id)
-    .fetch_one(&state.db)
-    .await
-    .map_err(crate::http::server_errors::hidden)?;
+        .bind(&doc_id)
+        .fetch_one(&state.db)
+        .await
+        .map_err(crate::http::server_errors::hidden)?;
 
-    crate::integrations::webhooks::emit(&state, &doc.owner_id, "created", crate::integrations::webhooks::EventDetails {
-        item_kind: "document",
-        item_id: doc.id.clone(),
-        actor_id: user_id.clone(),
-        text: None,
-    });
+    crate::integrations::webhooks::emit(
+        &state,
+        &doc.owner_id,
+        "created",
+        crate::integrations::webhooks::EventDetails {
+            item_kind: "document",
+            item_id: doc.id.clone(),
+            actor_id: user_id.clone(),
+            text: None,
+        },
+    );
     Ok(Json(doc))
 }
 
@@ -160,24 +172,29 @@ pub async fn update_document(
     jar: SignedCookieJar,
     Json(payload): Json<crate::drive::models::UpdateDocumentRequest>,
 ) -> Result<Json<Document>, (StatusCode, String)> {
-    let user_id = jar.get("session_user_id").map(|c| c.value().to_string())
+    let user_id = jar
+        .get("session_user_id")
+        .map(|c| c.value().to_string())
         .ok_or((StatusCode::UNAUTHORIZED, "Not logged in".to_string()))?;
 
-    let mut doc = sqlx::query_as::<_, Document>(
-        sql(OWNED_DOCUMENT)
-    )
-    .bind(&id)
-    .bind(&user_id)
-    .fetch_optional(&state.db)
-    .await
-    .map_err(crate::http::server_errors::hidden)?
-    .ok_or((StatusCode::NOT_FOUND, "Document not found".to_string()))?;
+    let mut doc = sqlx::query_as::<_, Document>(sql(OWNED_DOCUMENT))
+        .bind(&id)
+        .bind(&user_id)
+        .fetch_optional(&state.db)
+        .await
+        .map_err(crate::http::server_errors::hidden)?
+        .ok_or((StatusCode::NOT_FOUND, "Document not found".to_string()))?;
 
     if let Some(new_title) = payload.title {
         doc.title = new_title;
     }
     if let Some(new_folder_id) = payload.folder_id {
-        crate::sharing::access::require_owned_folder(&state, &Some(new_folder_id.clone()), &user_id).await?;
+        crate::sharing::access::require_owned_folder(
+            &state,
+            &Some(new_folder_id.clone()),
+            &user_id,
+        )
+        .await?;
         if new_folder_id.is_empty() {
             doc.folder_id = None;
         } else {
@@ -200,13 +217,17 @@ pub async fn update_document(
     .map_err(crate::http::server_errors::hidden)?;
 
     let doc = sqlx::query_as::<_, Document>(sql(OWNED_DOCUMENT))
-    .bind(&id)
-    .bind(&user_id)
-    .fetch_one(&state.db)
-    .await
-    .map_err(crate::http::server_errors::hidden)?;
+        .bind(&id)
+        .bind(&user_id)
+        .fetch_one(&state.db)
+        .await
+        .map_err(crate::http::server_errors::hidden)?;
 
-    crate::sharing::access::revalidate_resource(&state, crate::sharing::access::Resource::Document(id.clone())).await;
+    crate::sharing::access::revalidate_resource(
+        &state,
+        crate::sharing::access::Resource::Document(id.clone()),
+    )
+    .await;
 
     Ok(Json(doc))
 }
@@ -217,10 +238,21 @@ pub async fn delete_document(
     jar: SignedCookieJar,
     session: Option<axum::Extension<crate::accounts::sessions::ActiveSession>>,
 ) -> Result<StatusCode, (StatusCode, String)> {
-    let user_id = jar.get("session_user_id").map(|c| c.value().to_string())
+    let user_id = jar
+        .get("session_user_id")
+        .map(|c| c.value().to_string())
         .ok_or((StatusCode::UNAUTHORIZED, "Not logged in".to_string()))?;
-    let deleted_by = session.map(|axum::Extension(active)| active.user_id).unwrap_or_else(|| user_id.clone());
-    crate::trash::move_to_trash(&state, crate::trash::TrashKind::Document, &id, &user_id, &deleted_by).await?;
+    let deleted_by = session
+        .map(|axum::Extension(active)| active.user_id)
+        .unwrap_or_else(|| user_id.clone());
+    crate::trash::move_to_trash(
+        &state,
+        crate::trash::TrashKind::Document,
+        &id,
+        &user_id,
+        &deleted_by,
+    )
+    .await?;
 
     Ok(StatusCode::NO_CONTENT)
 }

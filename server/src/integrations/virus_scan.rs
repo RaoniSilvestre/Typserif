@@ -26,11 +26,19 @@ fn config() -> Option<&'static ScannerConfig> {
     static CONFIG: OnceLock<Option<ScannerConfig>> = OnceLock::new();
     CONFIG
         .get_or_init(|| {
-            let address = std::env::var("CLAMAV_ADDRESS").ok().map(|value| value.trim().to_string()).filter(|value| !value.is_empty())?;
-            let allow_when_unavailable = std::env::var("CLAMAV_ALLOW_WHEN_UNAVAILABLE")
-                .is_ok_and(|value| value.trim().eq_ignore_ascii_case("true") || value.trim() == "1");
+            let address = std::env::var("CLAMAV_ADDRESS")
+                .ok()
+                .map(|value| value.trim().to_string())
+                .filter(|value| !value.is_empty())?;
+            let allow_when_unavailable =
+                std::env::var("CLAMAV_ALLOW_WHEN_UNAVAILABLE").is_ok_and(|value| {
+                    value.trim().eq_ignore_ascii_case("true") || value.trim() == "1"
+                });
             tracing::info!("Uploads are scanned for viruses with ClamAV at {address}");
-            Some(ScannerConfig { address, allow_when_unavailable })
+            Some(ScannerConfig {
+                address,
+                allow_when_unavailable,
+            })
         })
         .as_ref()
 }
@@ -39,7 +47,9 @@ async fn ask_clamd(address: &str, data: &[u8]) -> std::io::Result<String> {
     let mut stream = TcpStream::connect(address).await?;
     stream.write_all(b"zINSTREAM\0").await?;
     for chunk in data.chunks(CHUNK_BYTES) {
-        stream.write_all(&(chunk.len() as u32).to_be_bytes()).await?;
+        stream
+            .write_all(&(chunk.len() as u32).to_be_bytes())
+            .await?;
         stream.write_all(chunk).await?;
     }
     stream.write_all(&0u32.to_be_bytes()).await?;
@@ -57,7 +67,10 @@ async fn ask_clamd(address: &str, data: &[u8]) -> std::io::Result<String> {
             break;
         }
     }
-    let end = reply.iter().position(|byte| *byte == 0).unwrap_or(reply.len());
+    let end = reply
+        .iter()
+        .position(|byte| *byte == 0)
+        .unwrap_or(reply.len());
     Ok(String::from_utf8_lossy(&reply[..end]).trim().to_string())
 }
 
@@ -88,7 +101,10 @@ pub async fn check(data: &[u8], file_name: &str) -> Result<(), ApiError> {
         Verdict::Clean => Ok(()),
         Verdict::Infected(name) => {
             tracing::warn!("Refused upload {file_name}: ClamAV found {name}");
-            Err((StatusCode::UNPROCESSABLE_ENTITY, format!("{file_name} was refused because the virus scanner found {name} in it.")))
+            Err((
+                StatusCode::UNPROCESSABLE_ENTITY,
+                format!("{file_name} was refused because the virus scanner found {name} in it."),
+            ))
         }
         Verdict::Unavailable(reason) => {
             tracing::warn!("ClamAV could not scan {file_name}: {reason}");
@@ -108,7 +124,12 @@ mod tests {
     #[test]
     fn reads_clean_and_infected_replies() {
         assert!(matches!(read_verdict("stream: OK"), Verdict::Clean));
-        assert!(matches!(read_verdict("stream: Eicar-Test-Signature FOUND"), Verdict::Infected(name) if name == "Eicar-Test-Signature"));
-        assert!(matches!(read_verdict("INSTREAM size limit exceeded. ERROR"), Verdict::Unavailable(_)));
+        assert!(
+            matches!(read_verdict("stream: Eicar-Test-Signature FOUND"), Verdict::Infected(name) if name == "Eicar-Test-Signature")
+        );
+        assert!(matches!(
+            read_verdict("INSTREAM size limit exceeded. ERROR"),
+            Verdict::Unavailable(_)
+        ));
     }
 }

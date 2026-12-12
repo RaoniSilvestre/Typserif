@@ -1,7 +1,7 @@
 mod accounts;
-mod backups;
 mod api;
 mod appearance;
+mod backups;
 mod citations;
 mod content;
 mod fonts;
@@ -36,26 +36,71 @@ pub struct Table {
 }
 
 pub(super) const fn plain(name: &'static str, definition: &'static str) -> Column {
-    Column { name, definition, copy: CopyRule::Plain }
+    Column {
+        name,
+        definition,
+        copy: CopyRule::Plain,
+    }
 }
 
 pub(super) const fn created_at(name: &'static str) -> Column {
-    Column { name, definition: "TEXT NOT NULL DEFAULT {now}", copy: CopyRule::DefaultWhenNull("{now}") }
+    Column {
+        name,
+        definition: "TEXT NOT NULL DEFAULT {now}",
+        copy: CopyRule::DefaultWhenNull("{now}"),
+    }
 }
 
 pub(super) const fn flag(name: &'static str) -> Column {
-    Column { name, definition: "{integer} NOT NULL DEFAULT 0", copy: CopyRule::Boolean }
+    Column {
+        name,
+        definition: "{integer} NOT NULL DEFAULT 0",
+        copy: CopyRule::Boolean,
+    }
 }
 
-pub(super) const fn required_reference(name: &'static str, parent: &'static str, definition: &'static str) -> Column {
-    Column { name, definition, copy: CopyRule::RequiredReference(parent) }
+pub(super) const fn required_reference(
+    name: &'static str,
+    parent: &'static str,
+    definition: &'static str,
+) -> Column {
+    Column {
+        name,
+        definition,
+        copy: CopyRule::RequiredReference(parent),
+    }
 }
 
-pub(super) const fn optional_reference(name: &'static str, parent: &'static str, definition: &'static str) -> Column {
-    Column { name, definition, copy: CopyRule::OptionalReference(parent) }
+pub(super) const fn optional_reference(
+    name: &'static str,
+    parent: &'static str,
+    definition: &'static str,
+) -> Column {
+    Column {
+        name,
+        definition,
+        copy: CopyRule::OptionalReference(parent),
+    }
 }
 
-const TABLE_GROUPS: &[&[Table]] = &[accounts::TABLES, content::TABLES, project_versions::TABLES, sharing::TABLES, api::TABLES, citations::TABLES, appearance::TABLES, trash::TABLES, git::TABLES, fonts::TABLES, organize::TABLES, writing::TABLES, notifications::TABLES, webhooks::TABLES, backups::TABLES, backups::APP_PASSWORDS];
+const TABLE_GROUPS: &[&[Table]] = &[
+    accounts::TABLES,
+    content::TABLES,
+    project_versions::TABLES,
+    sharing::TABLES,
+    api::TABLES,
+    citations::TABLES,
+    appearance::TABLES,
+    trash::TABLES,
+    git::TABLES,
+    fonts::TABLES,
+    organize::TABLES,
+    writing::TABLES,
+    notifications::TABLES,
+    webhooks::TABLES,
+    backups::TABLES,
+    backups::APP_PASSWORDS,
+];
 
 pub fn tables() -> impl Iterator<Item = &'static Table> {
     TABLE_GROUPS.iter().flat_map(|group| group.iter())
@@ -136,12 +181,30 @@ pub struct Backfill {
 }
 
 pub const BACKFILLS: &[Backfill] = &[
-    Backfill { since_version: 7, statement: "UPDATE files SET size_bytes = LENGTH(data) WHERE storage_key IS NULL" },
-    Backfill { since_version: 8, statement: "UPDATE users SET email_verified = 1" },
-    Backfill { since_version: 8, statement: "UPDATE api_keys SET rate_limit = 0" },
-    Backfill { since_version: 24, statement: "UPDATE site_settings SET setting_key = 'public_links.pdf_enabled' WHERE setting_key = 'pdf_links.enabled'" },
-    Backfill { since_version: 24, statement: "UPDATE site_settings SET setting_key = 'public_links.max_per_user' WHERE setting_key = 'pdf_links.max_per_user'" },
-    Backfill { since_version: 24, statement: "UPDATE audit_log SET action = REPLACE(action, 'pdf_links', 'public_links') WHERE action LIKE '%pdf_links%'" },
+    Backfill {
+        since_version: 7,
+        statement: "UPDATE files SET size_bytes = LENGTH(data) WHERE storage_key IS NULL",
+    },
+    Backfill {
+        since_version: 8,
+        statement: "UPDATE users SET email_verified = 1",
+    },
+    Backfill {
+        since_version: 8,
+        statement: "UPDATE api_keys SET rate_limit = 0",
+    },
+    Backfill {
+        since_version: 24,
+        statement: "UPDATE site_settings SET setting_key = 'public_links.pdf_enabled' WHERE setting_key = 'pdf_links.enabled'",
+    },
+    Backfill {
+        since_version: 24,
+        statement: "UPDATE site_settings SET setting_key = 'public_links.max_per_user' WHERE setting_key = 'pdf_links.max_per_user'",
+    },
+    Backfill {
+        since_version: 24,
+        statement: "UPDATE audit_log SET action = REPLACE(action, 'pdf_links', 'public_links') WHERE action LIKE '%pdf_links%'",
+    },
 ];
 
 pub const TABLE_RENAMES: &[(&str, &str)] = &[("pdf_links", "public_links")];

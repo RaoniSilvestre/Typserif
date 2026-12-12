@@ -9,8 +9,8 @@ pub mod target;
 use axum::http::StatusCode;
 use serde::Serialize;
 
-use crate::db::sql;
 use crate::AppState;
+use crate::db::sql;
 
 pub type ApiError = (StatusCode, String);
 
@@ -71,7 +71,10 @@ impl LinkKind {
         match value {
             "document" => Ok(Self::Document),
             "project" => Ok(Self::Project),
-            _ => Err((StatusCode::BAD_REQUEST, "Public links can only be made for documents and projects".to_string())),
+            _ => Err((
+                StatusCode::BAD_REQUEST,
+                "Public links can only be made for documents and projects".to_string(),
+            )),
         }
     }
 
@@ -124,7 +127,11 @@ pub struct PublicLinkView {
 }
 
 fn format_view(enabled: i64, views: i64, last_viewed_at: Option<String>) -> FormatView {
-    FormatView { enabled: enabled != 0, views, last_viewed_at }
+    FormatView {
+        enabled: enabled != 0,
+        views,
+        last_viewed_at,
+    }
 }
 
 fn view_from_row(row: LinkRow, include_owner: bool) -> PublicLinkView {
@@ -138,22 +145,41 @@ fn view_from_row(row: LinkRow, include_owner: bool) -> PublicLinkView {
         kind: kind.as_str(),
         item_id,
         item_name: row.item_name.unwrap_or_default(),
-        owner_username: if include_owner { row.owner_username } else { None },
+        owner_username: if include_owner {
+            row.owner_username
+        } else {
+            None
+        },
         created_at: row.created_at,
         pdf: format_view(row.pdf_enabled, row.pdf_views, row.pdf_last_viewed_at),
-        slides: format_view(row.slides_enabled, row.slides_views, row.slides_last_viewed_at),
-        speaker: format_view(row.speaker_enabled, row.speaker_views, row.speaker_last_viewed_at),
+        slides: format_view(
+            row.slides_enabled,
+            row.slides_views,
+            row.slides_last_viewed_at,
+        ),
+        speaker: format_view(
+            row.speaker_enabled,
+            row.speaker_views,
+            row.speaker_last_viewed_at,
+        ),
         has_speaker_password: row.has_speaker_password != 0,
     }
 }
 
 pub fn clean_slug(value: &str) -> Result<String, ApiError> {
     let slug = value.trim().to_lowercase();
-    let invalid = |message: &str| -> Result<String, ApiError> { Err((StatusCode::BAD_REQUEST, message.to_string())) };
+    let invalid = |message: &str| -> Result<String, ApiError> {
+        Err((StatusCode::BAD_REQUEST, message.to_string()))
+    };
     if slug.len() < MIN_SLUG_LENGTH || slug.len() > MAX_SLUG_LENGTH {
-        return invalid(&format!("Link names must be {MIN_SLUG_LENGTH} to {MAX_SLUG_LENGTH} characters long"));
+        return invalid(&format!(
+            "Link names must be {MIN_SLUG_LENGTH} to {MAX_SLUG_LENGTH} characters long"
+        ));
     }
-    if !slug.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-') {
+    if !slug
+        .chars()
+        .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+    {
         return invalid("Link names can only use letters, numbers and hyphens");
     }
     if slug.starts_with('-') || slug.ends_with('-') {
@@ -171,12 +197,24 @@ pub fn suggested_slug(name: &str) -> String {
             slug.push('-');
         }
     }
-    let slug: String = slug.trim_matches('-').chars().take(MAX_SLUG_LENGTH).collect();
+    let slug: String = slug
+        .trim_matches('-')
+        .chars()
+        .take(MAX_SLUG_LENGTH)
+        .collect();
     let slug = slug.trim_end_matches('-').to_string();
-    if slug.len() < MIN_SLUG_LENGTH { "my-document".to_string() } else { slug }
+    if slug.len() < MIN_SLUG_LENGTH {
+        "my-document".to_string()
+    } else {
+        slug
+    }
 }
 
-pub async fn link_for_item(state: &AppState, kind: LinkKind, item_id: &str) -> Result<Option<PublicLinkView>, ApiError> {
+pub async fn link_for_item(
+    state: &AppState,
+    kind: LinkKind,
+    item_id: &str,
+) -> Result<Option<PublicLinkView>, ApiError> {
     let query = match kind {
         LinkKind::Document => sql(link_query!("WHERE l.document_id = $1")),
         LinkKind::Project => sql(link_query!("WHERE l.project_id = $1")),
@@ -189,13 +227,21 @@ pub async fn link_for_item(state: &AppState, kind: LinkKind, item_id: &str) -> R
     Ok(row.map(|row| view_from_row(row, false)))
 }
 
-pub async fn links_for_owner(state: &AppState, owner_id: &str) -> Result<Vec<PublicLinkView>, ApiError> {
-    let rows = sqlx::query_as::<_, LinkRow>(sql(link_query!("WHERE COALESCE(d.owner_id, p.owner_id) = $1 ORDER BY l.created_at DESC")))
-        .bind(owner_id)
-        .fetch_all(&state.db)
-        .await
-        .map_err(internal_error)?;
-    Ok(rows.into_iter().map(|row| view_from_row(row, false)).collect())
+pub async fn links_for_owner(
+    state: &AppState,
+    owner_id: &str,
+) -> Result<Vec<PublicLinkView>, ApiError> {
+    let rows = sqlx::query_as::<_, LinkRow>(sql(link_query!(
+        "WHERE COALESCE(d.owner_id, p.owner_id) = $1 ORDER BY l.created_at DESC"
+    )))
+    .bind(owner_id)
+    .fetch_all(&state.db)
+    .await
+    .map_err(internal_error)?;
+    Ok(rows
+        .into_iter()
+        .map(|row| view_from_row(row, false))
+        .collect())
 }
 
 pub async fn all_links(state: &AppState) -> Result<Vec<PublicLinkView>, ApiError> {
@@ -203,5 +249,8 @@ pub async fn all_links(state: &AppState) -> Result<Vec<PublicLinkView>, ApiError
         .fetch_all(&state.db)
         .await
         .map_err(internal_error)?;
-    Ok(rows.into_iter().map(|row| view_from_row(row, true)).collect())
+    Ok(rows
+        .into_iter()
+        .map(|row| view_from_row(row, true))
+        .collect())
 }

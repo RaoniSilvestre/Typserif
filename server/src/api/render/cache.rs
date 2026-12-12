@@ -1,13 +1,13 @@
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicI64, Ordering};
 
-use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
+use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
+use crate::AppState;
 use crate::api::render::InlineFile;
 use crate::db::sql;
-use crate::AppState;
 
 const CACHE_MAX_AGE_SECONDS: i64 = 3600;
 const CACHE_PRUNE_INTERVAL_SECONDS: i64 = 300;
@@ -22,7 +22,10 @@ pub fn cache_key(account_id: &str, parts: &[&str], files: &Option<Vec<InlineFile
         hasher.update(part.as_bytes());
     }
     if let Some(files) = files {
-        let mut pairs: Vec<_> = files.iter().map(|file| (file.name.as_str(), file.data.as_str())).collect();
+        let mut pairs: Vec<_> = files
+            .iter()
+            .map(|file| (file.name.as_str(), file.data.as_str()))
+            .collect();
         pairs.sort_by_key(|(name, _)| *name);
         for (name, data) in pairs {
             hasher.update(b"\x01");
@@ -33,7 +36,10 @@ pub fn cache_key(account_id: &str, parts: &[&str], files: &Option<Vec<InlineFile
     crate::security::hashing::to_hex(hasher.finalize().as_slice())
 }
 
-pub fn add_inline_files(files: &mut HashMap<String, Vec<u8>>, inline_files: &Option<Vec<InlineFile>>) {
+pub fn add_inline_files(
+    files: &mut HashMap<String, Vec<u8>>,
+    inline_files: &Option<Vec<InlineFile>>,
+) {
     for inline_file in inline_files.iter().flatten() {
         if let Ok(decoded) = BASE64.decode(&inline_file.data) {
             files.insert(inline_file.name.clone(), decoded);
@@ -74,7 +80,14 @@ pub async fn prune_cache(state: &AppState) {
     let now = chrono::Utc::now();
     let last_prune = LAST_CACHE_PRUNE.load(Ordering::Relaxed);
     if now.timestamp() - last_prune < CACHE_PRUNE_INTERVAL_SECONDS
-        || LAST_CACHE_PRUNE.compare_exchange(last_prune, now.timestamp(), Ordering::Relaxed, Ordering::Relaxed).is_err()
+        || LAST_CACHE_PRUNE
+            .compare_exchange(
+                last_prune,
+                now.timestamp(),
+                Ordering::Relaxed,
+                Ordering::Relaxed,
+            )
+            .is_err()
     {
         return;
     }

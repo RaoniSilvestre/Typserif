@@ -75,7 +75,10 @@ impl RemoteCache {
 
     fn insert(&mut self, url: &str, fetched: Fetched) {
         self.remove(url);
-        let entry = CachedFetch { fetched, stored_at: Instant::now() };
+        let entry = CachedFetch {
+            fetched,
+            stored_at: Instant::now(),
+        };
         let limit = cache_limit();
         if entry.size() > limit / 4 {
             return;
@@ -100,7 +103,10 @@ fn download(url: &str) -> Result<Vec<u8>, String> {
         .redirects(MAX_REDIRECTS)
         .resolver(resolve_remote_host)
         .build();
-    let response = agent.get(url).call().map_err(|error| format!("failed to fetch {url}: {error}"))?;
+    let response = agent
+        .get(url)
+        .call()
+        .map_err(|error| format!("failed to fetch {url}: {error}"))?;
     let mut bytes = Vec::new();
     response
         .into_reader()
@@ -138,7 +144,10 @@ impl RemoteBudget {
         {
             let used = self.used.lock().map_err(|_| FileError::Other(None))?;
             if !used.0.contains(url) && used.0.len() >= MAX_URLS_PER_COMPILE {
-                return Err(FileError::Other(Some(format!("a document can load at most {MAX_URLS_PER_COMPILE} web addresses").into())));
+                return Err(FileError::Other(Some(
+                    format!("a document can load at most {MAX_URLS_PER_COMPILE} web addresses")
+                        .into(),
+                )));
             }
         }
         let bytes = fetch(url)?;
@@ -147,7 +156,13 @@ impl RemoteBudget {
             used.1 += bytes.len();
         }
         if used.1 > MAX_BYTES_PER_COMPILE {
-            return Err(FileError::Other(Some(format!("a document can load at most {} MB from web addresses", MAX_BYTES_PER_COMPILE / 1024 / 1024).into())));
+            return Err(FileError::Other(Some(
+                format!(
+                    "a document can load at most {} MB from web addresses",
+                    MAX_BYTES_PER_COMPILE / 1024 / 1024
+                )
+                .into(),
+            )));
         }
         Ok(bytes)
     }

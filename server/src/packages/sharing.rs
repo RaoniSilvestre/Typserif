@@ -1,17 +1,17 @@
+use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
-use axum::Json;
 use axum_extra::extract::cookie::SignedCookieJar;
 use serde::{Deserialize, Serialize};
 use sqlx::FromRow;
 
+use crate::AppState;
 use crate::accounts::lookup::shareable_user_id;
 use crate::accounts::sessions::CurrentSession;
 use crate::db::sql;
 use crate::packages::models::Package;
 use crate::packages::policy::{is_admin, load_policy, parse_visibility};
 use crate::packages::visibility::find_by_id;
-use crate::AppState;
 
 type ApiError = (StatusCode, String);
 
@@ -77,17 +77,25 @@ async fn managed_package(
     let user_is_admin = is_admin(state, &signed_in_user_id).await?;
 
     if package.owner_id != acting_account_id && !user_is_admin {
-        return Err((StatusCode::FORBIDDEN, "Only the package owner can change who can use it".to_string()));
+        return Err((
+            StatusCode::FORBIDDEN,
+            "Only the package owner can change who can use it".to_string(),
+        ));
     }
-    Ok(ManagedPackage { package, signed_in_user_id, is_admin: user_is_admin })
+    Ok(ManagedPackage {
+        package,
+        signed_in_user_id,
+        is_admin: user_is_admin,
+    })
 }
 
 async fn access_for(state: &AppState, package_id: &str) -> Result<Json<PackageAccess>, ApiError> {
-    let (visibility,) = sqlx::query_as::<_, (String,)>(sql("SELECT visibility FROM packages WHERE id = $1"))
-        .bind(package_id)
-        .fetch_one(&state.db)
-        .await
-        .map_err(internal_error)?;
+    let (visibility,) =
+        sqlx::query_as::<_, (String,)>(sql("SELECT visibility FROM packages WHERE id = $1"))
+            .bind(package_id)
+            .fetch_one(&state.db)
+            .await
+            .map_err(internal_error)?;
 
     let users = sqlx::query_as::<_, SharedUser>(sql(
         "SELECT u.id, u.username, u.email FROM package_members m JOIN users u ON u.id = m.user_id \
@@ -107,7 +115,11 @@ async fn access_for(state: &AppState, package_id: &str) -> Result<Json<PackageAc
     .await
     .map_err(internal_error)?;
 
-    Ok(Json(PackageAccess { visibility, users, teams }))
+    Ok(Json(PackageAccess {
+        visibility,
+        users,
+        teams,
+    }))
 }
 
 pub async fn get_access(
@@ -129,7 +141,9 @@ pub async fn update_visibility(
 ) -> Result<Json<PackageAccess>, ApiError> {
     let managed = managed_package(&state, &jar, &session, &package_id).await?;
     let visibility = parse_visibility(&payload.visibility)?;
-    load_policy(&state).await.check_visibility(visibility, managed.is_admin)?;
+    load_policy(&state)
+        .await
+        .check_visibility(visibility, managed.is_admin)?;
 
     sqlx::query(sql("UPDATE packages SET visibility = $1 WHERE id = $2"))
         .bind(visibility)
@@ -150,26 +164,33 @@ pub async fn add_user(
     let managed = managed_package(&state, &jar, &session, &package_id).await?;
     let member_id = shareable_user_id(&state, payload.email.trim()).await?;
     if member_id == managed.package.owner_id {
-        return Err((StatusCode::BAD_REQUEST, "The owner can always use their own package".to_string()));
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "The owner can always use their own package".to_string(),
+        ));
     }
 
     remove_member(&state, &managed.package.id, &member_id).await?;
-    sqlx::query(sql("INSERT INTO package_members (package_id, user_id) VALUES ($1, $2)"))
-        .bind(&managed.package.id)
-        .bind(&member_id)
-        .execute(&state.db)
-        .await
-        .map_err(internal_error)?;
+    sqlx::query(sql(
+        "INSERT INTO package_members (package_id, user_id) VALUES ($1, $2)",
+    ))
+    .bind(&managed.package.id)
+    .bind(&member_id)
+    .execute(&state.db)
+    .await
+    .map_err(internal_error)?;
     access_for(&state, &managed.package.id).await
 }
 
 async fn remove_member(state: &AppState, package_id: &str, user_id: &str) -> Result<(), ApiError> {
-    sqlx::query(sql("DELETE FROM package_members WHERE package_id = $1 AND user_id = $2"))
-        .bind(package_id)
-        .bind(user_id)
-        .execute(&state.db)
-        .await
-        .map_err(internal_error)?;
+    sqlx::query(sql(
+        "DELETE FROM package_members WHERE package_id = $1 AND user_id = $2",
+    ))
+    .bind(package_id)
+    .bind(user_id)
+    .execute(&state.db)
+    .await
+    .map_err(internal_error)?;
     Ok(())
 }
 
@@ -184,13 +205,19 @@ pub async fn remove_user(
     access_for(&state, &managed.package.id).await
 }
 
-async fn remove_team_access(state: &AppState, package_id: &str, team_id: &str) -> Result<(), ApiError> {
-    sqlx::query(sql("DELETE FROM package_teams WHERE package_id = $1 AND team_id = $2"))
-        .bind(package_id)
-        .bind(team_id)
-        .execute(&state.db)
-        .await
-        .map_err(internal_error)?;
+async fn remove_team_access(
+    state: &AppState,
+    package_id: &str,
+    team_id: &str,
+) -> Result<(), ApiError> {
+    sqlx::query(sql(
+        "DELETE FROM package_teams WHERE package_id = $1 AND team_id = $2",
+    ))
+    .bind(package_id)
+    .bind(team_id)
+    .execute(&state.db)
+    .await
+    .map_err(internal_error)?;
     Ok(())
 }
 
@@ -207,12 +234,14 @@ pub async fn add_team(
     }
 
     remove_team_access(&state, &managed.package.id, &payload.team_id).await?;
-    sqlx::query(sql("INSERT INTO package_teams (package_id, team_id) VALUES ($1, $2)"))
-        .bind(&managed.package.id)
-        .bind(&payload.team_id)
-        .execute(&state.db)
-        .await
-        .map_err(|_| (StatusCode::NOT_FOUND, "Team not found".to_string()))?;
+    sqlx::query(sql(
+        "INSERT INTO package_teams (package_id, team_id) VALUES ($1, $2)",
+    ))
+    .bind(&managed.package.id)
+    .bind(&payload.team_id)
+    .execute(&state.db)
+    .await
+    .map_err(|_| (StatusCode::NOT_FOUND, "Team not found".to_string()))?;
     access_for(&state, &managed.package.id).await
 }
 

@@ -1,5 +1,5 @@
-use axum::http::{Method, StatusCode, Uri};
 use axum::http::HeaderMap;
+use axum::http::{Method, StatusCode, Uri};
 
 use super::TeamRole;
 use crate::AppState;
@@ -35,7 +35,11 @@ fn requested_team(headers: &HeaderMap, uri: &Uri) -> Option<String> {
         .map(str::to_string);
     let from_query = uri
         .query()
-        .and_then(|query| query.split('&').find_map(|pair| pair.strip_prefix(WORKSPACE_QUERY)))
+        .and_then(|query| {
+            query
+                .split('&')
+                .find_map(|pair| pair.strip_prefix(WORKSPACE_QUERY))
+        })
         .map(str::to_string);
     from_header
         .or(from_query)
@@ -44,8 +48,12 @@ fn requested_team(headers: &HeaderMap, uri: &Uri) -> Option<String> {
 }
 
 fn is_team_scoped(path: &str) -> bool {
-    TEAM_SCOPED_PREFIXES.iter().any(|prefix| path == *prefix || path.starts_with(&format!("{prefix}/")))
-        && !PERSONAL_SEGMENTS.iter().any(|segment| path.contains(segment))
+    TEAM_SCOPED_PREFIXES
+        .iter()
+        .any(|prefix| path == *prefix || path.starts_with(&format!("{prefix}/")))
+        && !PERSONAL_SEGMENTS
+            .iter()
+            .any(|segment| path.contains(segment))
         && !path.starts_with("/api/comments")
 }
 
@@ -70,14 +78,21 @@ pub async fn acting_account(
     }
 
     if !super::policy::load_policy(state).await.enabled {
-        return Err((StatusCode::FORBIDDEN, "Team spaces are turned off on this server".to_string()));
+        return Err((
+            StatusCode::FORBIDDEN,
+            "Team spaces are turned off on this server".to_string(),
+        ));
     }
-    let role = super::membership(state, &team_id, user_id)
-        .await
-        .ok_or((StatusCode::FORBIDDEN, "You are not a member of this team".to_string()))?;
+    let role = super::membership(state, &team_id, user_id).await.ok_or((
+        StatusCode::FORBIDDEN,
+        "You are not a member of this team".to_string(),
+    ))?;
 
     if role == TeamRole::Viewer && !is_read_only(method) && !read_only_compile {
-        return Err((StatusCode::FORBIDDEN, "Viewers cannot change team content".to_string()));
+        return Err((
+            StatusCode::FORBIDDEN,
+            "Viewers cannot change team content".to_string(),
+        ));
     }
     Ok(team_id)
 }

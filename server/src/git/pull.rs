@@ -1,26 +1,26 @@
 use std::collections::{HashMap, HashSet};
 
-use axum::extract::{Path, State};
 use axum::Json;
+use axum::extract::{Path, State};
 use futures_util::stream::{self, StreamExt, TryStreamExt};
 use serde::{Deserialize, Serialize};
 
-use super::access::{editable_project, Person};
-use super::file_rules::{check_file_count, MAX_FILE_BYTES};
-use super::links::{require_link, GitLink, LinkView};
-use super::local_files::{self, content_hash, normalize_content, LocalFile};
+use super::ApiError;
+use super::access::{Person, editable_project};
+use super::file_rules::{MAX_FILE_BYTES, check_file_count};
+use super::links::{GitLink, LinkView, require_link};
+use super::local_files::{self, LocalFile, content_hash, normalize_content};
 use super::locks::lock_project;
 use super::policy::load_policy;
 use super::rate_limit::check_rate;
 use super::remote::{self, ChangeKind, RemoteEntry, RemoteRepo};
 use super::snapshot::{self, Snapshot, SnapshotEntry, SnapshotUpdate};
 use super::sync_plan::remote_changes;
-use super::ApiError;
+use crate::AppState;
 use crate::accounts::signed_in::SignedInUser;
 use crate::db::timestamp_now;
-use crate::desktop::devices::{notify_devices, DeviceEvent};
+use crate::desktop::devices::{DeviceEvent, notify_devices};
 use crate::drive::models::Project;
-use crate::AppState;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -84,10 +84,15 @@ fn is_locally_changed(path: &str, local: &HashMap<String, LocalFile>, snapshot: 
     }
 }
 
-async fn download(repo: &RemoteRepo, head: &str, entries: Vec<RemoteEntry>) -> Result<(Vec<Download>, Vec<String>), ApiError> {
+async fn download(
+    repo: &RemoteRepo,
+    head: &str,
+    entries: Vec<RemoteEntry>,
+) -> Result<(Vec<Download>, Vec<String>), ApiError> {
     let entries = remote::fill_sizes(repo, head, entries).await?;
-    let (oversized, wanted): (Vec<RemoteEntry>, Vec<RemoteEntry>) =
-        entries.into_iter().partition(|entry| entry.size.is_some_and(|size| size > MAX_FILE_BYTES));
+    let (oversized, wanted): (Vec<RemoteEntry>, Vec<RemoteEntry>) = entries
+        .into_iter()
+        .partition(|entry| entry.size.is_some_and(|size| size > MAX_FILE_BYTES));
     let mut too_large: Vec<String> = oversized.into_iter().map(|entry| entry.path).collect();
 
     remote::prefetch(repo, &wanted).await;
@@ -106,7 +111,12 @@ async fn download(repo: &RemoteRepo, head: &str, entries: Vec<RemoteEntry>) -> R
             Some(content) => {
                 let content = normalize_content(&entry.path, content);
                 let hash = content_hash(&content);
-                downloads.push(Download { path: entry.path, sha: entry.sha, content, hash });
+                downloads.push(Download {
+                    path: entry.path,
+                    sha: entry.sha,
+                    content,
+                    hash,
+                });
             }
             None => too_large.push(entry.path),
         }
@@ -126,34 +136,71 @@ fn added_bytes(actions: &[Action], local: &HashMap<String, LocalFile>) -> i64 {
         .sum()
 }
 
-async fn apply_actions(state: &AppState, project_id: &str, actions: Vec<Action>) -> Result<(), ApiError> {
+async fn apply_actions(
+    state: &AppState,
+    project_id: &str,
+    actions: Vec<Action>,
+) -> Result<(), ApiError> {
     for action in actions {
         match action {
-            Action::Write(path, content) => local_files::write(state, project_id, &path, content).await?,
+            Action::Write(path, content) => {
+                local_files::write(state, project_id, &path, content).await?
+            }
             Action::Remove(path) => local_files::remove(state, project_id, &path).await?,
         }
     }
     Ok(())
 }
 
-pub async fn pull_into_project(state: &AppState, input: PullInput<'_>) -> Result<PullOutcome, ApiError> {
-    let PullInput { project, link, head, entries, local, snapshot, resolution, remove_local_only, user_id } = input;
+pub async fn pull_into_project(
+    state: &AppState,
+    input: PullInput<'_>,
+) -> Result<PullOutcome, ApiError> {
+    let PullInput {
+        project,
+        link,
+        head,
+        entries,
+        local,
+        snapshot,
+        resolution,
+        remove_local_only,
+        user_id,
+    } = input;
     let rules = link.rules();
-    check_file_count(entries.iter().filter(|entry| rules.is_managed(&entry.path)).count())?;
+    check_file_count(
+        entries
+            .iter()
+            .filter(|entry| rules.is_managed(&entry.path))
+            .count(),
+    )?;
     let changes = remote_changes(&entries, &snapshot, &rules);
     let remote_paths: HashSet<String> = entries.iter().map(|entry| entry.path.clone()).collect();
     let wanted: Vec<RemoteEntry> = entries
         .into_iter()
-        .filter(|entry| matches!(changes.get(&entry.path), Some(ChangeKind::Added | ChangeKind::Modified)))
+        .filter(|entry| {
+            matches!(
+                changes.get(&entry.path),
+                Some(ChangeKind::Added | ChangeKind::Modified)
+            )
+        })
         .collect();
     let (downloads, too_large) = download(&link.remote(user_id)?, head, wanted).await?;
 
-    let mut outcome = PullOutcome { too_large, ..PullOutcome::default() };
+    let mut outcome = PullOutcome {
+        too_large,
+        ..PullOutcome::default()
+    };
     let mut actions = Vec::new();
-    let mut update = SnapshotUpdate { saved: Vec::new(), removed: Vec::new() };
+    let mut update = SnapshotUpdate {
+        saved: Vec::new(),
+        removed: Vec::new(),
+    };
 
     for download in downloads {
-        let unchanged = local.get(&download.path).is_some_and(|file| file.hash == download.hash);
+        let unchanged = local
+            .get(&download.path)
+            .is_some_and(|file| file.hash == download.hash);
         let conflict = !unchanged && is_locally_changed(&download.path, &local, &snapshot);
         if conflict && resolution == Resolution::Ask {
             outcome.conflicts.push(download.path);
@@ -163,10 +210,19 @@ pub async fn pull_into_project(state: &AppState, input: PullInput<'_>) -> Result
             outcome.updated.push(download.path.clone());
             actions.push(Action::Write(download.path.clone(), download.content));
         }
-        update.saved.push((download.path, SnapshotEntry { blob_sha: download.sha, content_hash: download.hash }));
+        update.saved.push((
+            download.path,
+            SnapshotEntry {
+                blob_sha: download.sha,
+                content_hash: download.hash,
+            },
+        ));
     }
 
-    for (path, _) in changes.iter().filter(|(_, kind)| **kind == ChangeKind::Deleted) {
+    for (path, _) in changes
+        .iter()
+        .filter(|(_, kind)| **kind == ChangeKind::Deleted)
+    {
         let exists_locally = local.contains_key(path);
         let conflict = exists_locally && is_locally_changed(path, &local, &snapshot);
         if conflict && resolution == Resolution::Ask {
@@ -181,7 +237,10 @@ pub async fn pull_into_project(state: &AppState, input: PullInput<'_>) -> Result
     }
 
     if remove_local_only {
-        let mut local_only: Vec<&String> = local.keys().filter(|path| !remote_paths.contains(*path)).collect();
+        let mut local_only: Vec<&String> = local
+            .keys()
+            .filter(|path| !remote_paths.contains(*path))
+            .collect();
         local_only.sort();
         for path in local_only {
             outcome.removed.push(path.clone());
@@ -194,7 +253,8 @@ pub async fn pull_into_project(state: &AppState, input: PullInput<'_>) -> Result
         return Ok(outcome);
     }
 
-    crate::accounts::storage::ensure_room(state, &project.owner_id, added_bytes(&actions, &local)).await?;
+    crate::accounts::storage::ensure_room(state, &project.owner_id, added_bytes(&actions, &local))
+        .await?;
     let changed_files = !actions.is_empty();
     apply_actions(state, &project.id, actions).await?;
     snapshot::apply(state, &project.id, &update, head, &timestamp_now()).await?;
@@ -224,8 +284,14 @@ pub async fn pull(
     let repo = link.remote(&person_id)?;
     let head = remote::head(&repo).await?;
     if link.base_commit.as_deref() == Some(head.as_str()) {
-        let outcome = PullOutcome { applied: true, ..PullOutcome::default() };
-        return Ok(Json(PullResponse { link: link.view(access.is_owner, &person_id), outcome }));
+        let outcome = PullOutcome {
+            applied: true,
+            ..PullOutcome::default()
+        };
+        return Ok(Json(PullResponse {
+            link: link.view(access.is_owner, &person_id),
+            outcome,
+        }));
     }
 
     let rules = link.rules();
@@ -247,5 +313,8 @@ pub async fn pull(
     .await?;
 
     let link = require_link(&state, &project_id).await?;
-    Ok(Json(PullResponse { link: link.view(access.is_owner, &person_id), outcome }))
+    Ok(Json(PullResponse {
+        link: link.view(access.is_owner, &person_id),
+        outcome,
+    }))
 }

@@ -1,10 +1,16 @@
-use axum::{routing::{delete, get, post}, Router};
+use axum::{
+    Router,
+    routing::{delete, get, post},
+};
 
-use crate::{git, AppState};
+use crate::{AppState, git};
 
 pub fn routes() -> Router<AppState> {
     Router::new()
-        .route("/admin/git-policy", get(git::policy::get_policy).put(git::policy::update_policy))
+        .route(
+            "/admin/git-policy",
+            get(git::policy::get_policy).put(git::policy::update_policy),
+        )
         .route(
             "/projects/{id}/git",
             get(git::links::link_status)
@@ -13,10 +19,21 @@ pub fn routes() -> Router<AppState> {
                 .delete(git::links::delete_link),
         )
         .route("/projects/{id}/git/preview", post(git::links::preview_link))
-        .route("/projects/{id}/git/host-key", post(git::links::scan_link_host_key))
+        .route(
+            "/projects/{id}/git/host-key",
+            post(git::links::scan_link_host_key),
+        )
         .route("/git/policy", get(git::policy::own_policy))
-        .route("/git/accounts", get(git::accounts::list_accounts).post(git::accounts::connect_account))
-        .route("/git/ssh-key", get(git::ssh::handlers::get_key).post(git::ssh::handlers::create_key).delete(git::ssh::handlers::delete_key))
+        .route(
+            "/git/accounts",
+            get(git::accounts::list_accounts).post(git::accounts::connect_account),
+        )
+        .route(
+            "/git/ssh-key",
+            get(git::ssh::handlers::get_key)
+                .post(git::ssh::handlers::create_key)
+                .delete(git::ssh::handlers::delete_key),
+        )
         .route("/git/accounts/{id}", delete(git::accounts::delete_account))
         .route("/git/preview", post(git::new_project::preview_new_project))
         .route("/git/import", post(git::new_project::import_new_project))

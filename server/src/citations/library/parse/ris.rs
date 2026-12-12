@@ -1,4 +1,4 @@
-use serde_json::{json, Map, Value};
+use serde_json::{Map, Value, json};
 
 use super::names::{date_parts, person_from_ris};
 
@@ -41,7 +41,9 @@ fn finish(record: Vec<(String, String)>) -> Value {
             "TI" | "T1" => set_text(&mut csl, "title", &value),
             "AU" | "A1" => authors.extend(person_from_ris(&value)),
             "ED" | "A2" => editors.extend(person_from_ris(&value)),
-            "T2" | "JO" | "JF" | "JA" | "BT" | "J2" => set_text(&mut csl, "container-title", &value),
+            "T2" | "JO" | "JF" | "JA" | "BT" | "J2" => {
+                set_text(&mut csl, "container-title", &value)
+            }
             "PY" | "Y1" | "DA" => {
                 if !csl.contains_key("issued") {
                     if let Some(parts) = date_parts(&value) {
@@ -86,11 +88,19 @@ pub fn parse(text: &str) -> Vec<Value> {
     let mut record: Vec<(String, String)> = Vec::new();
     for line in text.lines() {
         let line = line.trim_start_matches('\u{feff}');
-        if line.len() < 5 || line.as_bytes().get(2) != Some(&b' ') || !line[..2].chars().all(|character| character.is_ascii_alphanumeric()) {
+        if line.len() < 5
+            || line.as_bytes().get(2) != Some(&b' ')
+            || !line[..2]
+                .chars()
+                .all(|character| character.is_ascii_alphanumeric())
+        {
             continue;
         }
         let tag = line[..2].to_string();
-        let value = line.split_once('-').map(|(_, value)| value.trim().to_string()).unwrap_or_default();
+        let value = line
+            .split_once('-')
+            .map(|(_, value)| value.trim().to_string())
+            .unwrap_or_default();
         if tag == "ER" {
             if !record.is_empty() {
                 items.push(finish(std::mem::take(&mut record)));

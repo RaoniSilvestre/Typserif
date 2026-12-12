@@ -1,24 +1,29 @@
+use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
-use axum::Json;
 use serde::{Deserialize, Serialize};
 
-use super::access::{editable_project, Person};
+use super::access::{Person, editable_project};
 use super::accounts::{self, attach_saved_account};
 use super::file_rules::FileRules;
-use super::import::{import_repository, preview_import, ImportPreview};
+use super::import::{ImportPreview, import_repository, preview_import};
 use super::local_files;
 use super::locks::lock_project;
 use super::policy::load_policy;
 use super::rate_limit::check_rate;
-use super::remote::{self, host_key_fingerprint, Provider, RemoteRepo, ScannedHostKey};
-use super::repo_settings::{clean_branch, clean_excluded_paths, clean_folder, clean_token, clean_username, RepoUrl};
-use super::ssh::links::{attach_ssh_key, clean_host_key, drop_key_without_owner_access, ensure_host_key, require_host_key, ssh_access, take_over_ssh, NOT_LINKED_OVER_SSH};
-use super::{internal_error, snapshot, ssh, ApiError};
+use super::remote::{self, Provider, RemoteRepo, ScannedHostKey, host_key_fingerprint};
+use super::repo_settings::{
+    RepoUrl, clean_branch, clean_excluded_paths, clean_folder, clean_token, clean_username,
+};
+use super::ssh::links::{
+    NOT_LINKED_OVER_SSH, attach_ssh_key, clean_host_key, drop_key_without_owner_access,
+    ensure_host_key, require_host_key, ssh_access, take_over_ssh,
+};
+use super::{ApiError, internal_error, snapshot, ssh};
+use crate::AppState;
 use crate::accounts::signed_in::SignedInUser;
 use crate::db::sql;
 use crate::security::sealed_secrets;
-use crate::AppState;
 
 #[derive(sqlx::FromRow)]
 struct LinkRow {
@@ -139,7 +144,8 @@ impl GitLink {
 
     pub fn view(&self, can_manage: bool, viewer_id: &str) -> LinkView {
         let is_ssh = self.url.is_ssh();
-        let ssh_key_missing = is_ssh && (self.ssh_key_user_id.is_none() || self.ssh_private_key.is_none());
+        let ssh_key_missing =
+            is_ssh && (self.ssh_key_user_id.is_none() || self.ssh_private_key.is_none());
         LinkView {
             provider: self.provider.as_str(),
             repo_url: self.url.text.clone(),
@@ -163,17 +169,35 @@ impl GitLink {
 }
 
 fn split_paths(stored: Option<String>) -> Vec<String> {
-    stored.unwrap_or_default().lines().map(str::to_string).filter(|line| !line.is_empty()).collect()
+    stored
+        .unwrap_or_default()
+        .lines()
+        .map(str::to_string)
+        .filter(|line| !line.is_empty())
+        .collect()
 }
 
 fn link_from_row(state: &AppState, row: LinkRow) -> Result<GitLink, ApiError> {
-    let broken = || (StatusCode::INTERNAL_SERVER_ERROR, "The saved Git link is damaged. Unlink and link the repository again.".to_string());
+    let broken = || {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "The saved Git link is damaged. Unlink and link the repository again.".to_string(),
+        )
+    };
     let token = match (&row.account_id, row.account_owner, row.account_token_sealed) {
-        (Some(account_id), Some(owner), Some(sealed)) => sealed_secrets::open(&state.key, &accounts::token_name(&owner, account_id), &sealed),
-        _ => row.token_sealed.and_then(|sealed| sealed_secrets::open(&state.key, &link_token_name(&row.project_id), &sealed)),
+        (Some(account_id), Some(owner), Some(sealed)) => sealed_secrets::open(
+            &state.key,
+            &accounts::token_name(&owner, account_id),
+            &sealed,
+        ),
+        _ => row.token_sealed.and_then(|sealed| {
+            sealed_secrets::open(&state.key, &link_token_name(&row.project_id), &sealed)
+        }),
     };
     let ssh_private_key = match (&row.ssh_key_user_id, row.ssh_private_key_sealed) {
-        (Some(key_user_id), Some(sealed)) => sealed_secrets::open(&state.key, &ssh::key_name(key_user_id), &sealed),
+        (Some(key_user_id), Some(sealed)) => {
+            sealed_secrets::open(&state.key, &ssh::key_name(key_user_id), &sealed)
+        }
         _ => None,
     };
     Ok(GitLink {
@@ -218,19 +242,29 @@ pub async fn load_link(state: &AppState, project_id: &str) -> Result<Option<GitL
 }
 
 pub async fn require_link(state: &AppState, project_id: &str) -> Result<GitLink, ApiError> {
-    load_link(state, project_id)
-        .await?
-        .ok_or((StatusCode::NOT_FOUND, "This project is not linked to a Git repository".to_string()))
+    load_link(state, project_id).await?.ok_or((
+        StatusCode::NOT_FOUND,
+        "This project is not linked to a Git repository".to_string(),
+    ))
 }
 
 fn link_from_request(project_id: &str, payload: &LinkRequest) -> Result<GitLink, ApiError> {
     let url = RepoUrl::parse_any(&payload.repo_url)?;
-    let provider = match payload.provider.as_deref().filter(|provider| !provider.is_empty() && *provider != "auto") {
-        Some(provider) => Provider::parse(provider).ok_or((StatusCode::BAD_REQUEST, "Unknown Git host type".to_string()))?,
+    let provider = match payload
+        .provider
+        .as_deref()
+        .filter(|provider| !provider.is_empty() && *provider != "auto")
+    {
+        Some(provider) => Provider::parse(provider)
+            .ok_or((StatusCode::BAD_REQUEST, "Unknown Git host type".to_string()))?,
         None => Provider::detect(&url),
     };
     remote::check_address(provider, &url)?;
-    let host_key = match payload.host_key.as_deref().filter(|host_key| url.is_ssh() && !host_key.trim().is_empty()) {
+    let host_key = match payload
+        .host_key
+        .as_deref()
+        .filter(|host_key| url.is_ssh() && !host_key.trim().is_empty())
+    {
         Some(host_key) => Some(clean_host_key(host_key)?),
         None => None,
     };
@@ -244,7 +278,9 @@ fn link_from_request(project_id: &str, payload: &LinkRequest) -> Result<GitLink,
         token: clean_token(payload.token.as_deref()),
         account_id: None,
         account_username: None,
-        excluded_paths: clean_excluded_paths(payload.excluded_paths.as_deref().unwrap_or_default())?,
+        excluded_paths: clean_excluded_paths(
+            payload.excluded_paths.as_deref().unwrap_or_default(),
+        )?,
         base_commit: None,
         last_synced_at: None,
         created_by_name: None,
@@ -255,7 +291,13 @@ fn link_from_request(project_id: &str, payload: &LinkRequest) -> Result<GitLink,
     })
 }
 
-pub(super) async fn link_for_user(state: &AppState, project_id: &str, payload: &LinkRequest, user_id: &str, person_id: &str) -> Result<GitLink, ApiError> {
+pub(super) async fn link_for_user(
+    state: &AppState,
+    project_id: &str,
+    payload: &LinkRequest,
+    user_id: &str,
+    person_id: &str,
+) -> Result<GitLink, ApiError> {
     let mut link = link_from_request(project_id, payload)?;
     if link.url.is_ssh() {
         attach_ssh_key(state, person_id, &mut link).await?;
@@ -267,12 +309,20 @@ pub(super) async fn link_for_user(state: &AppState, project_id: &str, payload: &
 
 fn sealed_link_token(state: &AppState, link: &GitLink) -> Option<String> {
     match (&link.account_id, &link.token) {
-        (None, Some(token)) => Some(sealed_secrets::seal(&state.key, &link_token_name(&link.project_id), token)),
+        (None, Some(token)) => Some(sealed_secrets::seal(
+            &state.key,
+            &link_token_name(&link.project_id),
+            token,
+        )),
         _ => None,
     }
 }
 
-pub(super) async fn save_new_link(state: &AppState, link: &GitLink, user_id: &str) -> Result<(), ApiError> {
+pub(super) async fn save_new_link(
+    state: &AppState,
+    link: &GitLink,
+    user_id: &str,
+) -> Result<(), ApiError> {
     sqlx::query(sql(
         "INSERT INTO git_links (project_id, created_by, provider, repo_url, branch, folder, username, token_sealed, account_id, excluded_paths, host_key, ssh_key_user_id) \
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)",
@@ -337,7 +387,15 @@ pub async fn preview_link(
     let _guard = lock_project(&project_id)?;
     ensure_host_key(&mut link).await?;
     let local = local_files::load(&state, &project_id, &link.rules()).await?;
-    let (preview, _) = preview_import(&state, &access.project.owner_id, &person_id, &local, &link, payload.replace_project_files.unwrap_or(true)).await?;
+    let (preview, _) = preview_import(
+        &state,
+        &access.project.owner_id,
+        &person_id,
+        &local,
+        &link,
+        payload.replace_project_files.unwrap_or(true),
+    )
+    .await?;
     Ok(Json(preview))
 }
 
@@ -357,14 +415,35 @@ pub async fn create_link(
     check_rate(&user_id)?;
     let _guard = lock_project(&project_id)?;
     if load_link(&state, &project_id).await?.is_some() {
-        return Err((StatusCode::CONFLICT, "This project is already linked to a Git repository".to_string()));
+        return Err((
+            StatusCode::CONFLICT,
+            "This project is already linked to a Git repository".to_string(),
+        ));
     }
 
     let replace_project_files = payload.replace_project_files.unwrap_or(true);
     let local = local_files::load(&state, &project_id, &link.rules()).await?;
-    let (preview, entries) = preview_import(&state, &access.project.owner_id, &person_id, &local, &link, replace_project_files).await?;
+    let (preview, entries) = preview_import(
+        &state,
+        &access.project.owner_id,
+        &person_id,
+        &local,
+        &link,
+        replace_project_files,
+    )
+    .await?;
     save_new_link(&state, &link, &user_id).await?;
-    if let Err(error) = import_repository(&state, &access.project, &link, &preview.commit, entries, replace_project_files, &person_id).await {
+    if let Err(error) = import_repository(
+        &state,
+        &access.project,
+        &link,
+        &preview.commit,
+        entries,
+        replace_project_files,
+        &person_id,
+    )
+    .await
+    {
         let _ = delete_link_rows(&state, &project_id).await;
         return Err(error);
     }
@@ -398,7 +477,13 @@ pub async fn update_link(
     if payload.use_account == Some(true) {
         link.token = None;
         if !attach_saved_account(&state, &user_id, &mut link).await? {
-            return Err((StatusCode::BAD_REQUEST, format!("You have no saved account for {}. Add one in Settings, Git.", link.url.web_base())));
+            return Err((
+                StatusCode::BAD_REQUEST,
+                format!(
+                    "You have no saved account for {}. Add one in Settings, Git.",
+                    link.url.web_base()
+                ),
+            ));
         }
     }
     if let Some(username) = &payload.username {
@@ -408,7 +493,11 @@ pub async fn update_link(
         link.excluded_paths = clean_excluded_paths(excluded_paths)?;
     }
     if payload.use_ssh_key == Some(true) {
-        take_over_ssh(&mut link, &person_id, ssh::private_key_for(&state, &person_id).await?)?;
+        take_over_ssh(
+            &mut link,
+            &person_id,
+            ssh::private_key_for(&state, &person_id).await?,
+        )?;
     }
     if let Some(host_key) = &payload.host_key {
         if !link.url.is_ssh() {

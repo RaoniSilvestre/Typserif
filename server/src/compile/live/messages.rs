@@ -13,14 +13,37 @@ use crate::compile::speaker_notes::Note;
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "lowercase")]
 pub enum ClientMessage {
-    Known { hashes: Vec<String> },
-    Viewport { pages: Vec<usize> },
-    Drafts { files: Option<Drafts> },
+    Known {
+        hashes: Vec<String>,
+    },
+    Viewport {
+        pages: Vec<usize>,
+    },
+    Drafts {
+        files: Option<Drafts>,
+    },
     Refresh,
-    Jump { seq: u64, path: Option<String>, offset: usize },
-    Cursor { path: Option<String>, offset: Option<usize>, anchor: Option<usize>, edited: bool },
-    Marks { marks: Vec<MarkRequest> },
-    Click { seq: u64, page: usize, x: f64, y: f64, search: Option<ClickSearch> },
+    Jump {
+        seq: u64,
+        path: Option<String>,
+        offset: usize,
+    },
+    Cursor {
+        path: Option<String>,
+        offset: Option<usize>,
+        anchor: Option<usize>,
+        edited: bool,
+    },
+    Marks {
+        marks: Vec<MarkRequest>,
+    },
+    Click {
+        seq: u64,
+        page: usize,
+        x: f64,
+        y: f64,
+        search: Option<ClickSearch>,
+    },
 }
 
 #[derive(Serialize)]

@@ -1,24 +1,25 @@
 use std::process::Stdio;
 
 use axum::{
-    extract::{Multipart, Path, State},
-    http::{header, StatusCode},
-    response::{IntoResponse, Response},
     Json,
+    extract::{Multipart, Path, State},
+    http::{StatusCode, header},
+    response::{IntoResponse, Response},
 };
 use axum_extra::extract::cookie::SignedCookieJar;
 use tokio::io::AsyncWriteExt;
 use tokio::process::Command;
 
+use crate::AppState;
 use crate::compile::handlers::CompileRequest;
 use crate::sharing::access;
-use crate::AppState;
 
 const EXPORT_FORMATS: [&str; 4] = ["docx", "latex", "markdown", "html"];
 const PANDOC_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
 const PANDOC_SLOTS: usize = 4;
 
-static PANDOC_PERMITS: std::sync::LazyLock<tokio::sync::Semaphore> = std::sync::LazyLock::new(|| tokio::sync::Semaphore::new(PANDOC_SLOTS));
+static PANDOC_PERMITS: std::sync::LazyLock<tokio::sync::Semaphore> =
+    std::sync::LazyLock::new(|| tokio::sync::Semaphore::new(PANDOC_SLOTS));
 
 fn unauthorized() -> Response {
     (StatusCode::UNAUTHORIZED, "Sign in to convert documents").into_response()
@@ -47,22 +48,42 @@ fn import_format(file_name: &str) -> &'static str {
     }
 }
 
-pub async fn may_convert(state: &AppState, payload: &CompileRequest, user_id: &Option<String>) -> bool {
+pub async fn may_convert(
+    state: &AppState,
+    payload: &CompileRequest,
+    user_id: &Option<String>,
+) -> bool {
     if user_id.is_some() {
         return true;
     }
     if let Some(document_id) = &payload.document_id {
-        return access::document_role(state, document_id, user_id).await.is_some();
+        return access::document_role(state, document_id, user_id)
+            .await
+            .is_some();
     }
     if let Some(project_id) = &payload.project_id {
-        return access::project_access(state, project_id, user_id).await.is_some();
+        return access::project_access(state, project_id, user_id)
+            .await
+            .is_some();
     }
     false
 }
 
-pub async fn convert(from: &str, to: &str, input: Vec<u8>) -> Result<Vec<u8>, (StatusCode, String)> {
-    let busy = || (StatusCode::SERVICE_UNAVAILABLE, "The server is busy converting documents. Try again in a moment.".to_string());
-    let _permit = tokio::time::timeout(PANDOC_TIMEOUT, PANDOC_PERMITS.acquire()).await.map_err(|_| busy())?.map_err(|_| busy())?;
+pub async fn convert(
+    from: &str,
+    to: &str,
+    input: Vec<u8>,
+) -> Result<Vec<u8>, (StatusCode, String)> {
+    let busy = || {
+        (
+            StatusCode::SERVICE_UNAVAILABLE,
+            "The server is busy converting documents. Try again in a moment.".to_string(),
+        )
+    };
+    let _permit = tokio::time::timeout(PANDOC_TIMEOUT, PANDOC_PERMITS.acquire())
+        .await
+        .map_err(|_| busy())?
+        .map_err(|_| busy())?;
     let mut child = Command::new("pandoc")
         .arg("--sandbox")
         .arg("-f")
@@ -74,7 +95,12 @@ pub async fn convert(from: &str, to: &str, input: Vec<u8>) -> Result<Vec<u8>, (S
         .stderr(Stdio::piped())
         .kill_on_drop(true)
         .spawn()
-        .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, format!("Failed to start pandoc: {error}")))?;
+        .map_err(|error| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                format!("Failed to start pandoc: {error}"),
+            )
+        })?;
 
     if let Some(mut stdin) = child.stdin.take() {
         tokio::spawn(async move {
@@ -84,8 +110,18 @@ pub async fn convert(from: &str, to: &str, input: Vec<u8>) -> Result<Vec<u8>, (S
 
     let output = tokio::time::timeout(PANDOC_TIMEOUT, child.wait_with_output())
         .await
-        .map_err(|_| (StatusCode::UNPROCESSABLE_ENTITY, "Converting took too long and was stopped".to_string()))?
-        .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, format!("Pandoc failed: {error}")))?;
+        .map_err(|_| {
+            (
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "Converting took too long and was stopped".to_string(),
+            )
+        })?
+        .map_err(|error| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                format!("Pandoc failed: {error}"),
+            )
+        })?;
 
     if !output.status.success() {
         let message = String::from_utf8_lossy(&output.stderr);
@@ -95,7 +131,9 @@ pub async fn convert(from: &str, to: &str, input: Vec<u8>) -> Result<Vec<u8>, (S
 }
 
 async fn run_pandoc(from: &str, to: &str, input: Vec<u8>) -> Result<Vec<u8>, Response> {
-    convert(from, to, input).await.map_err(IntoResponse::into_response)
+    convert(from, to, input)
+        .await
+        .map_err(IntoResponse::into_response)
 }
 
 pub async fn pandoc_export_handler(
@@ -108,14 +146,21 @@ pub async fn pandoc_export_handler(
         return (StatusCode::BAD_REQUEST, "Unsupported format").into_response();
     }
 
-    let user_id = jar.get("session_user_id").map(|cookie| cookie.value().to_string());
+    let user_id = jar
+        .get("session_user_id")
+        .map(|cookie| cookie.value().to_string());
     if !may_convert(&state, &payload, &user_id).await {
         return unauthorized();
     }
 
     let text = payload.text.unwrap_or_default();
     match run_pandoc("typst", &format, text.into_bytes()).await {
-        Ok(bytes) => (StatusCode::OK, [(header::CONTENT_TYPE, export_content_type(&format))], bytes).into_response(),
+        Ok(bytes) => (
+            StatusCode::OK,
+            [(header::CONTENT_TYPE, export_content_type(&format))],
+            bytes,
+        )
+            .into_response(),
         Err(response) => response,
     }
 }
@@ -145,7 +190,12 @@ pub async fn pandoc_import_handler(jar: SignedCookieJar, mut multipart: Multipar
     }
 
     match run_pandoc(source_format, "typst", file_data).await {
-        Ok(bytes) => (StatusCode::OK, [(header::CONTENT_TYPE, "text/plain; charset=utf-8")], bytes).into_response(),
+        Ok(bytes) => (
+            StatusCode::OK,
+            [(header::CONTENT_TYPE, "text/plain; charset=utf-8")],
+            bytes,
+        )
+            .into_response(),
         Err(response) => response,
     }
 }

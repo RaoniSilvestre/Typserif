@@ -2,8 +2,8 @@ use std::collections::HashMap;
 
 use super::palette::Theme;
 use super::{policy, store};
-use crate::cluster::ClusterEvent;
 use crate::AppState;
+use crate::cluster::ClusterEvent;
 
 #[derive(Default)]
 pub struct ThemeCache {
@@ -14,7 +14,10 @@ pub struct ThemeCache {
 
 impl ThemeCache {
     pub fn personal_for(&self, user_id: &str) -> &[Theme] {
-        self.personal.get(user_id).map(Vec::as_slice).unwrap_or_default()
+        self.personal
+            .get(user_id)
+            .map(Vec::as_slice)
+            .unwrap_or_default()
     }
 }
 
@@ -66,5 +69,7 @@ pub async fn reload(state: &AppState, owner_id: Option<&str>) {
 
 pub async fn changed(state: &AppState, owner_id: Option<&str>) {
     reload(state, owner_id).await;
-    state.cluster.publish_event(&ClusterEvent::ReloadThemes { owner_id: owner_id.map(str::to_string) });
+    state.cluster.publish_event(&ClusterEvent::ReloadThemes {
+        owner_id: owner_id.map(str::to_string),
+    });
 }

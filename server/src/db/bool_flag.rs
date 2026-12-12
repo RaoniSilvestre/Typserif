@@ -5,5 +5,9 @@ pub fn serialize<S: Serializer>(value: &i64, serializer: S) -> Result<S::Ok, S::
 }
 
 pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<i64, D::Error> {
-    Ok(if bool::deserialize(deserializer)? { 1 } else { 0 })
+    Ok(if bool::deserialize(deserializer)? {
+        1
+    } else {
+        0
+    })
 }

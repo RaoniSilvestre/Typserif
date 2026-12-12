@@ -11,7 +11,9 @@ pub struct Wrapped {
 fn valid_package_name(name: &str) -> bool {
     !name.is_empty()
         && name.len() <= MAX_PACKAGE_NAME_LENGTH
-        && name.chars().all(|character| character.is_ascii_alphanumeric() || character == '-')
+        && name
+            .chars()
+            .all(|character| character.is_ascii_alphanumeric() || character == '-')
 }
 
 pub fn check_packages(packages: &[String]) -> Result<(), String> {
@@ -35,22 +37,42 @@ fn package_lines<'a>(packages: impl Iterator<Item = &'a str>) -> String {
             seen.push(name);
         }
     }
-    seen.iter().map(|name| format!("\\usepackage{{{name}}}\n")).collect()
+    seen.iter()
+        .map(|name| format!("\\usepackage{{{name}}}\n"))
+        .collect()
 }
 
 fn assemble(class_options: &str, preamble: &str, before: &str, code: &str, after: &str) -> Wrapped {
-    let header = format!("\\documentclass[{class_options}]{{standalone}}\n{preamble}\\begin{{document}}\n{before}");
+    let header = format!(
+        "\\documentclass[{class_options}]{{standalone}}\n{preamble}\\begin{{document}}\n{before}"
+    );
     let lines_before_code = header.matches('\n').count();
-    Wrapped { text: format!("{header}{code}{after}\n\\end{{document}}\n"), lines_before_code }
+    Wrapped {
+        text: format!("{header}{code}{after}\n\\end{{document}}\n"),
+        lines_before_code,
+    }
 }
 
 pub fn math_document(math: &str, display: bool, packages: &[String]) -> Wrapped {
-    let names = MATH_PACKAGES.into_iter().chain(packages.iter().map(String::as_str));
+    let names = MATH_PACKAGES
+        .into_iter()
+        .chain(packages.iter().map(String::as_str));
     let style = if display { "\\displaystyle " } else { "" };
-    assemble("border=2pt", &package_lines(names), &format!("${style}"), math.trim(), "$")
+    assemble(
+        "border=2pt",
+        &package_lines(names),
+        &format!("${style}"),
+        math.trim(),
+        "$",
+    )
 }
 
-pub fn snippet_document(code: &str, preamble: Option<&str>, packages: &[String], width: Option<&str>) -> Wrapped {
+pub fn snippet_document(
+    code: &str,
+    preamble: Option<&str>,
+    packages: &[String],
+    width: Option<&str>,
+) -> Wrapped {
     let class_options = match width {
         Some(width) => format!("border=4pt,varwidth={width}"),
         None => "border=4pt".to_string(),

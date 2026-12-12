@@ -1,33 +1,56 @@
 use std::collections::{BTreeSet, HashMap};
 use std::sync::{LazyLock, Mutex};
 
-use crate::db::{sql, timestamp_now};
 use crate::AppState;
+use crate::db::{sql, timestamp_now};
 
-static LIVE_EDITORS: LazyLock<Mutex<HashMap<String, String>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
-static EDITORS_SINCE_VERSION: LazyLock<Mutex<HashMap<String, BTreeSet<String>>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+static LIVE_EDITORS: LazyLock<Mutex<HashMap<String, String>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+static EDITORS_SINCE_VERSION: LazyLock<Mutex<HashMap<String, BTreeSet<String>>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
 
 pub fn note_live_edit(room_id: &str, user_id: &str) {
-    let mut editors = LIVE_EDITORS.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut editors = LIVE_EDITORS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     editors.insert(room_id.to_string(), user_id.to_string());
     drop(editors);
-    let mut pending = EDITORS_SINCE_VERSION.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    pending.entry(room_id.to_string()).or_default().insert(user_id.to_string());
+    let mut pending = EDITORS_SINCE_VERSION
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    pending
+        .entry(room_id.to_string())
+        .or_default()
+        .insert(user_id.to_string());
 }
 
 pub fn take_editors_since_version(room_id: &str) -> BTreeSet<String> {
-    let mut pending = EDITORS_SINCE_VERSION.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut pending = EDITORS_SINCE_VERSION
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     pending.remove(room_id).unwrap_or_default()
 }
 
 pub fn take_editors_in_rooms_starting_with(room_prefix: &str) -> BTreeSet<String> {
-    let mut pending = EDITORS_SINCE_VERSION.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    let rooms: Vec<String> = pending.keys().filter(|room_id| room_id.starts_with(room_prefix)).cloned().collect();
-    rooms.iter().filter_map(|room_id| pending.remove(room_id)).flatten().collect()
+    let mut pending = EDITORS_SINCE_VERSION
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let rooms: Vec<String> = pending
+        .keys()
+        .filter(|room_id| room_id.starts_with(room_prefix))
+        .cloned()
+        .collect();
+    rooms
+        .iter()
+        .filter_map(|room_id| pending.remove(room_id))
+        .flatten()
+        .collect()
 }
 
 pub fn live_editor(room_id: &str) -> Option<String> {
-    let editors = LIVE_EDITORS.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let editors = LIVE_EDITORS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     editors.get(room_id).cloned()
 }
 

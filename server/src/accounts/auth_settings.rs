@@ -1,13 +1,13 @@
 use std::time::Duration;
 
+use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
-use axum::Json;
 use serde::{Deserialize, Serialize};
 
+use crate::AppState;
 use crate::accounts::login_guard::LockoutRules;
 use crate::admin::site_settings::{load_settings, save_settings};
-use crate::AppState;
 
 const PASSWORD_LOGIN_KEY: &str = "auth.password_login_enabled";
 const EMAIL_CODE_LOGIN_KEY: &str = "auth.email_code_login_enabled";
@@ -92,22 +92,48 @@ impl AuthSettings {
     }
 
     pub fn provider_enabled(&self, provider_id: &str) -> bool {
-        !self.disabled_providers.iter().any(|disabled| disabled == provider_id)
+        !self
+            .disabled_providers
+            .iter()
+            .any(|disabled| disabled == provider_id)
     }
 
     pub fn validate(&self) -> Result<(), ApiError> {
         let in_range = |name: &str, value: i64, minimum: i64, maximum: i64| {
             if value < minimum || value > maximum {
-                Err((StatusCode::BAD_REQUEST, format!("{name} must be between {minimum} and {maximum}")))
+                Err((
+                    StatusCode::BAD_REQUEST,
+                    format!("{name} must be between {minimum} and {maximum}"),
+                ))
             } else {
                 Ok(())
             }
         };
-        in_range("Failed sign-ins before lockout", self.max_failed_logins, 0, MAX_FAILED_LOGINS_LIMIT)?;
-        in_range("Lockout length", self.lockout_minutes, 1, MAX_LOCKOUT_MINUTES)?;
+        in_range(
+            "Failed sign-ins before lockout",
+            self.max_failed_logins,
+            0,
+            MAX_FAILED_LOGINS_LIMIT,
+        )?;
+        in_range(
+            "Lockout length",
+            self.lockout_minutes,
+            1,
+            MAX_LOCKOUT_MINUTES,
+        )?;
         in_range("Session length", self.session_days, 1, MAX_SESSION_DAYS)?;
-        in_range("Minimum password length", self.min_password_length, default_min_password_length(), MAX_PASSWORD_LENGTH_SETTING)?;
-        in_range("Temporary password lifetime", self.temporary_password_hours, 1, MAX_TEMPORARY_PASSWORD_HOURS)?;
+        in_range(
+            "Minimum password length",
+            self.min_password_length,
+            default_min_password_length(),
+            MAX_PASSWORD_LENGTH_SETTING,
+        )?;
+        in_range(
+            "Temporary password lifetime",
+            self.temporary_password_hours,
+            1,
+            MAX_TEMPORARY_PASSWORD_HOURS,
+        )?;
         if !self.authenticator_app_allowed && !self.email_two_factor_allowed {
             return Err((
                 StatusCode::BAD_REQUEST,
@@ -121,43 +147,99 @@ impl AuthSettings {
 pub async fn load(state: &AppState) -> AuthSettings {
     let settings = load_settings(state, "auth.").await;
     let defaults = AuthSettings::default();
-    let flag = |key: &str, fallback: bool| settings.get(key).map(|value| value == "true").unwrap_or(fallback);
-    let number = |key: &str, fallback: i64| settings.get(key).and_then(|value| value.parse().ok()).unwrap_or(fallback);
+    let flag = |key: &str, fallback: bool| {
+        settings
+            .get(key)
+            .map(|value| value == "true")
+            .unwrap_or(fallback)
+    };
+    let number = |key: &str, fallback: i64| {
+        settings
+            .get(key)
+            .and_then(|value| value.parse().ok())
+            .unwrap_or(fallback)
+    };
 
     AuthSettings {
         password_login_enabled: flag(PASSWORD_LOGIN_KEY, defaults.password_login_enabled),
         email_code_login_enabled: flag(EMAIL_CODE_LOGIN_KEY, defaults.email_code_login_enabled),
-        require_email_verification: flag(REQUIRE_VERIFICATION_KEY, defaults.require_email_verification),
+        require_email_verification: flag(
+            REQUIRE_VERIFICATION_KEY,
+            defaults.require_email_verification,
+        ),
         auto_create_accounts: flag(AUTO_CREATE_KEY, defaults.auto_create_accounts),
         disabled_providers: settings
             .get(DISABLED_PROVIDERS_KEY)
-            .map(|value| value.split(',').map(str::trim).filter(|id| !id.is_empty()).map(str::to_string).collect())
+            .map(|value| {
+                value
+                    .split(',')
+                    .map(str::trim)
+                    .filter(|id| !id.is_empty())
+                    .map(str::to_string)
+                    .collect()
+            })
             .unwrap_or_default(),
         max_failed_logins: number(MAX_FAILED_LOGINS_KEY, defaults.max_failed_logins),
         lockout_minutes: number(LOCKOUT_MINUTES_KEY, defaults.lockout_minutes),
         session_days: number(SESSION_DAYS_KEY, defaults.session_days),
         min_password_length: number(MIN_PASSWORD_LENGTH_KEY, defaults.min_password_length),
-        temporary_password_hours: number(TEMPORARY_PASSWORD_HOURS_KEY, defaults.temporary_password_hours),
-        authenticator_app_allowed: flag(AUTHENTICATOR_ALLOWED_KEY, defaults.authenticator_app_allowed),
-        email_two_factor_allowed: flag(EMAIL_TWO_FACTOR_ALLOWED_KEY, defaults.email_two_factor_allowed),
+        temporary_password_hours: number(
+            TEMPORARY_PASSWORD_HOURS_KEY,
+            defaults.temporary_password_hours,
+        ),
+        authenticator_app_allowed: flag(
+            AUTHENTICATOR_ALLOWED_KEY,
+            defaults.authenticator_app_allowed,
+        ),
+        email_two_factor_allowed: flag(
+            EMAIL_TWO_FACTOR_ALLOWED_KEY,
+            defaults.email_two_factor_allowed,
+        ),
     }
 }
 
 pub async fn save(state: &AppState, settings: &AuthSettings) -> Result<(), ApiError> {
     settings.validate()?;
     let entries = [
-        (PASSWORD_LOGIN_KEY, settings.password_login_enabled.to_string()),
-        (EMAIL_CODE_LOGIN_KEY, settings.email_code_login_enabled.to_string()),
-        (REQUIRE_VERIFICATION_KEY, settings.require_email_verification.to_string()),
+        (
+            PASSWORD_LOGIN_KEY,
+            settings.password_login_enabled.to_string(),
+        ),
+        (
+            EMAIL_CODE_LOGIN_KEY,
+            settings.email_code_login_enabled.to_string(),
+        ),
+        (
+            REQUIRE_VERIFICATION_KEY,
+            settings.require_email_verification.to_string(),
+        ),
         (AUTO_CREATE_KEY, settings.auto_create_accounts.to_string()),
-        (DISABLED_PROVIDERS_KEY, settings.disabled_providers.join(",")),
-        (MAX_FAILED_LOGINS_KEY, settings.max_failed_logins.to_string()),
+        (
+            DISABLED_PROVIDERS_KEY,
+            settings.disabled_providers.join(","),
+        ),
+        (
+            MAX_FAILED_LOGINS_KEY,
+            settings.max_failed_logins.to_string(),
+        ),
         (LOCKOUT_MINUTES_KEY, settings.lockout_minutes.to_string()),
         (SESSION_DAYS_KEY, settings.session_days.to_string()),
-        (MIN_PASSWORD_LENGTH_KEY, settings.min_password_length.to_string()),
-        (TEMPORARY_PASSWORD_HOURS_KEY, settings.temporary_password_hours.to_string()),
-        (AUTHENTICATOR_ALLOWED_KEY, settings.authenticator_app_allowed.to_string()),
-        (EMAIL_TWO_FACTOR_ALLOWED_KEY, settings.email_two_factor_allowed.to_string()),
+        (
+            MIN_PASSWORD_LENGTH_KEY,
+            settings.min_password_length.to_string(),
+        ),
+        (
+            TEMPORARY_PASSWORD_HOURS_KEY,
+            settings.temporary_password_hours.to_string(),
+        ),
+        (
+            AUTHENTICATOR_ALLOWED_KEY,
+            settings.authenticator_app_allowed.to_string(),
+        ),
+        (
+            EMAIL_TWO_FACTOR_ALLOWED_KEY,
+            settings.email_two_factor_allowed.to_string(),
+        ),
     ];
     save_settings(state, &entries)
         .await
@@ -211,7 +293,8 @@ pub async fn auth_options(State(state): State<AppState>) -> Json<AuthOptions> {
         .collect();
 
     Json(AuthOptions {
-        password_login_enabled: settings.password_login_enabled || crate::accounts::sso::ldap::directory_name().is_some(),
+        password_login_enabled: settings.password_login_enabled
+            || crate::accounts::sso::ldap::directory_name().is_some(),
         registration_enabled: policy.registration_enabled && settings.password_login_enabled,
         password_reset_available: settings.password_login_enabled && email_links_available(&state),
         email_code_login_available: email_code_login_available(&state, &settings),

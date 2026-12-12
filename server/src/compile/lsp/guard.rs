@@ -2,7 +2,7 @@ use std::collections::HashSet;
 use std::path::Path;
 use std::sync::Mutex;
 
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 const BLOCKED_METHODS: &[&str] = &[
     "workspace/executeCommand",
@@ -57,7 +57,10 @@ impl LspGuard {
         let Ok(mut value) = serde_json::from_str::<Value>(message) else {
             return Vec::new();
         };
-        let method = value.get("method").and_then(Value::as_str).map(str::to_owned);
+        let method = value
+            .get("method")
+            .and_then(Value::as_str)
+            .map(str::to_owned);
         match method.as_deref() {
             Some(method) if BLOCKED_METHODS.contains(&method) => return Vec::new(),
             Some("initialize") => self.lock_initialize(&mut value),
@@ -79,14 +82,18 @@ impl LspGuard {
         let Ok(value) = serde_json::from_str::<Value>(message) else {
             return true;
         };
-        if value.get("id").and_then(Value::as_str) == Some(PIN_MAIN_ID) && value.get("method").is_none() {
+        if value.get("id").and_then(Value::as_str) == Some(PIN_MAIN_ID)
+            && value.get("method").is_none()
+        {
             return false;
         }
         if value.get("method").and_then(Value::as_str) == Some(DIAGNOSTICS_NOTIFICATION) {
             return false;
         }
         if value.get("method").and_then(Value::as_str) == Some(CONFIGURATION_REQUEST) {
-            if let (Some(id), Ok(mut pending)) = (message_id(&value), self.pending_configuration_ids.lock()) {
+            if let (Some(id), Ok(mut pending)) =
+                (message_id(&value), self.pending_configuration_ids.lock())
+            {
                 pending.insert(id);
             }
         }
@@ -99,7 +106,10 @@ impl LspGuard {
         };
         params.insert("rootUri".to_string(), json!(self.root_uri));
         params.insert("rootPath".to_string(), json!(self.root_path));
-        params.insert("workspaceFolders".to_string(), json!([{ "uri": self.root_uri, "name": "workspace" }]));
+        params.insert(
+            "workspaceFolders".to_string(),
+            json!([{ "uri": self.root_uri, "name": "workspace" }]),
+        );
         params.insert(
             "initializationOptions".to_string(),
             json!({
@@ -137,7 +147,11 @@ impl LspGuard {
     fn is_allowed_uri(&self, uri: &str) -> bool {
         let lower = uri.to_ascii_lowercase();
         let inside_root = uri == self.root_uri || uri.starts_with(&format!("{}/", self.root_uri));
-        inside_root && !uri.contains("..") && !lower.contains("%2e") && !lower.contains("%2f") && !lower.contains("%5c")
+        inside_root
+            && !uri.contains("..")
+            && !lower.contains("%2e")
+            && !lower.contains("%2f")
+            && !lower.contains("%5c")
     }
 
     fn uris_inside_root(&self, value: &Value) -> bool {
@@ -170,7 +184,10 @@ mod tests {
         let forwarded = guard(None).to_server(&message.to_string());
         let params = &parse(&forwarded[0])["params"];
         assert_eq!(params["rootUri"], "file:///ws/project");
-        assert_eq!(params["initializationOptions"]["typstExtraArgs"], json!(["--package-path", "/ws/packages"]));
+        assert_eq!(
+            params["initializationOptions"]["typstExtraArgs"],
+            json!(["--package-path", "/ws/packages"])
+        );
     }
 
     #[test]
@@ -208,7 +225,12 @@ mod tests {
         let guard = guard(None);
         let command = json!({ "id": 2, "method": "workspace/executeCommand", "params": { "command": "tinymist.pinMain" } });
         assert!(guard.to_server(&command.to_string()).is_empty());
-        for uri in ["file:///etc/passwd", "file:///ws/project/../x.typ", "file:///ws/project/%2e%2e/x.typ", "file:///ws/projectx/a.typ"] {
+        for uri in [
+            "file:///etc/passwd",
+            "file:///ws/project/../x.typ",
+            "file:///ws/project/%2e%2e/x.typ",
+            "file:///ws/projectx/a.typ",
+        ] {
             let open = json!({ "method": "textDocument/didOpen", "params": { "textDocument": { "uri": uri } } });
             assert!(guard.to_server(&open.to_string()).is_empty(), "{uri}");
         }
@@ -219,8 +241,12 @@ mod tests {
     #[test]
     fn configuration_responses_are_nulled() {
         let guard = guard(None);
-        guard.to_client(&json!({ "id": 7, "method": CONFIGURATION_REQUEST, "params": { "items": [{}, {}] } }).to_string());
-        let reply = guard.to_server(&json!({ "id": 7, "result": [{ "rootPath": "/" }, 1] }).to_string());
+        guard.to_client(
+            &json!({ "id": 7, "method": CONFIGURATION_REQUEST, "params": { "items": [{}, {}] } })
+                .to_string(),
+        );
+        let reply =
+            guard.to_server(&json!({ "id": 7, "result": [{ "rootPath": "/" }, 1] }).to_string());
         assert_eq!(parse(&reply[0])["result"], json!([null, null]));
     }
 }

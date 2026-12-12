@@ -1,4 +1,4 @@
-use axum::http::{header, StatusCode};
+use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
 
 use crate::compile::render::PageImage;
@@ -15,8 +15,14 @@ pub enum RenderFormat {
     Html,
 }
 
-pub const PAGED_FORMATS: &[RenderFormat] = &[RenderFormat::Pdf, RenderFormat::Png, RenderFormat::Svg];
-pub const ALL_FORMATS: &[RenderFormat] = &[RenderFormat::Pdf, RenderFormat::Png, RenderFormat::Svg, RenderFormat::Html];
+pub const PAGED_FORMATS: &[RenderFormat] =
+    &[RenderFormat::Pdf, RenderFormat::Png, RenderFormat::Svg];
+pub const ALL_FORMATS: &[RenderFormat] = &[
+    RenderFormat::Pdf,
+    RenderFormat::Png,
+    RenderFormat::Svg,
+    RenderFormat::Html,
+];
 
 impl RenderFormat {
     fn from_name(value: &str) -> Option<Self> {
@@ -29,13 +35,23 @@ impl RenderFormat {
         }
     }
 
-    pub fn choose(value: Option<&str>, default: RenderFormat, allowed: &[RenderFormat]) -> Result<Self, String> {
+    pub fn choose(
+        value: Option<&str>,
+        default: RenderFormat,
+        allowed: &[RenderFormat],
+    ) -> Result<Self, String> {
         let format = match value {
             None => default,
-            Some(name) => Self::from_name(name).filter(|format| allowed.contains(format)).ok_or_else(|| {
-                let names = allowed.iter().map(|format| format!("'{}'", format.as_str())).collect::<Vec<_>>().join(", ");
-                format!("Invalid format. Must be one of {names}.")
-            })?,
+            Some(name) => Self::from_name(name)
+                .filter(|format| allowed.contains(format))
+                .ok_or_else(|| {
+                    let names = allowed
+                        .iter()
+                        .map(|format| format!("'{}'", format.as_str()))
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    format!("Invalid format. Must be one of {names}.")
+                })?,
         };
         Ok(format)
     }
@@ -66,7 +82,9 @@ pub fn page_image(page: Option<usize>, scale: Option<f32>) -> Result<PageImage, 
     }
     let scale = scale.unwrap_or(1.0);
     if !(SMALLEST_SCALE..=LARGEST_SCALE).contains(&scale) {
-        return Err(format!("scale must be between {SMALLEST_SCALE} and {LARGEST_SCALE}."));
+        return Err(format!(
+            "scale must be between {SMALLEST_SCALE} and {LARGEST_SCALE}."
+        ));
     }
     Ok(PageImage { page, scale })
 }
@@ -75,7 +93,10 @@ pub fn check_length(length: &str, units: &[&str]) -> Result<(), String> {
     let number = units.iter().find_map(|unit| length.strip_suffix(unit));
     match number.and_then(|number| number.parse::<f32>().ok()) {
         Some(value) if value > 0.0 && value <= LONGEST_LENGTH => Ok(()),
-        _ => Err(format!("width must be a positive length using one of these units: {}.", units.join(", "))),
+        _ => Err(format!(
+            "width must be a positive length using one of these units: {}.",
+            units.join(", ")
+        )),
     }
 }
 

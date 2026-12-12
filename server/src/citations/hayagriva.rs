@@ -6,7 +6,10 @@ fn quote(value: &str) -> String {
 }
 
 fn yaml_key(key: &str) -> String {
-    if key.chars().all(|character| character.is_ascii_alphanumeric() || character == '-' || character == '_') {
+    if key
+        .chars()
+        .all(|character| character.is_ascii_alphanumeric() || character == '-' || character == '_')
+    {
         key.to_string()
     } else {
         quote(key)
@@ -29,7 +32,8 @@ struct Writer {
 impl Writer {
     fn field(&mut self, indent: usize, name: &str, value: Option<String>) {
         if let Some(value) = value.filter(|value| !value.is_empty()) {
-            self.lines.push(format!("{}{name}: {}", " ".repeat(indent), quote(&value)));
+            self.lines
+                .push(format!("{}{name}: {}", " ".repeat(indent), quote(&value)));
         }
     }
 
@@ -39,7 +43,11 @@ impl Writer {
         }
         self.lines.push(format!("{}{name}:", " ".repeat(indent)));
         for person in people {
-            self.lines.push(format!("{}- {}", " ".repeat(indent + 2), quote(&person.display())));
+            self.lines.push(format!(
+                "{}- {}",
+                " ".repeat(indent + 2),
+                quote(&person.display())
+            ));
         }
     }
 }
@@ -66,7 +74,12 @@ fn types(item: &CslItem) -> (&'static str, Option<&'static str>) {
 
 pub fn entry(key: &str, item: &CslItem) -> String {
     let (entry_type, parent_type) = types(item);
-    let mut writer = Writer { lines: vec![format!("{}:", yaml_key(key)), format!("  type: {entry_type}")] };
+    let mut writer = Writer {
+        lines: vec![
+            format!("{}:", yaml_key(key)),
+            format!("  type: {entry_type}"),
+        ],
+    };
 
     writer.field(2, "title", item.text("title"));
     writer.people(2, "author", &item.people("author"));
@@ -115,7 +128,14 @@ pub fn entry(key: &str, item: &CslItem) -> String {
 pub fn existing_keys(text: &str) -> Vec<String> {
     text.lines()
         .filter(|line| !line.starts_with([' ', '\t', '#', '-']) && line.trim_end().ends_with(':'))
-        .map(|line| line.trim_end().trim_end_matches(':').trim().trim_matches('"').trim_matches('\'').to_string())
+        .map(|line| {
+            line.trim_end()
+                .trim_end_matches(':')
+                .trim()
+                .trim_matches('"')
+                .trim_matches('\'')
+                .to_string()
+        })
         .filter(|key| !key.is_empty())
         .collect()
 }

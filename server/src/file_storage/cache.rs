@@ -29,12 +29,18 @@ impl ObjectCache {
     }
 
     pub fn get(&self, key: &str) -> Option<Vec<u8>> {
-        let entries = self.entries.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let entries = self
+            .entries
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         entries.data_by_key.get(key).cloned()
     }
 
     pub fn remove(&self, key: &str) {
-        let mut entries = self.entries.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut entries = self
+            .entries
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         if let Some(removed) = entries.data_by_key.remove(key) {
             entries.total_bytes -= removed.len();
             entries.insertion_order.retain(|kept| kept != key);
@@ -45,7 +51,10 @@ impl ObjectCache {
         if data.len() > self.limit_bytes / 4 {
             return;
         }
-        let mut entries = self.entries.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut entries = self
+            .entries
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         if entries.data_by_key.contains_key(key) {
             return;
         }

@@ -1,18 +1,20 @@
 use std::collections::HashSet;
 
-use axum::response::{IntoResponse, Response};
 use axum::Json;
+use axum::response::{IntoResponse, Response};
 use serde::Serialize;
 
+use crate::AppState;
 use crate::api::authentication::ApiCaller;
-use crate::api::errors::{failure_report, failure_response, CompileErrorDetail, FailureReport};
-use crate::api::options::{content_response, RenderFormat};
+use crate::api::errors::{CompileErrorDetail, FailureReport, failure_report, failure_response};
+use crate::api::options::{RenderFormat, content_response};
 use crate::api::render::InlineFile;
-use crate::api::render::cache::{add_inline_files, cache_key, cached_render, prune_cache, store_render};
+use crate::api::render::cache::{
+    add_inline_files, cache_key, cached_render, prune_cache, store_render,
+};
 use crate::compile::compiler::ProjectInput;
 use crate::compile::render::{self, PageImage, RenderFailure};
 use crate::drive::files::data::account_files;
-use crate::AppState;
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Language {
@@ -46,7 +48,13 @@ pub struct SourceJob {
 
 impl SourceJob {
     pub fn document(language: Language, text: String, files: Option<Vec<InlineFile>>) -> Self {
-        SourceJob { language, kind: "document", text, lines_before_code: 0, files }
+        SourceJob {
+            language,
+            kind: "document",
+            text,
+            lines_before_code: 0,
+            files,
+        }
     }
 
     fn typst_source(&self) -> Option<&str> {
@@ -54,18 +62,33 @@ impl SourceJob {
     }
 
     fn cache_label(&self, format: RenderFormat) -> String {
-        format!("{}-{}-{}", self.language.label(), self.kind, format.as_str())
+        format!(
+            "{}-{}-{}",
+            self.language.label(),
+            self.kind,
+            format.as_str()
+        )
     }
 }
 
 pub async fn project_input(state: &AppState, caller: &ApiCaller, job: &SourceJob) -> ProjectInput {
-    let mut files = account_files(state, &caller.account_id, &[job.text.as_str()], &HashSet::new()).await;
+    let mut files = account_files(
+        state,
+        &caller.account_id,
+        &[job.text.as_str()],
+        &HashSet::new(),
+    )
+    .await;
     crate::fonts::add_library_fonts(state, &caller.account_id, &mut files).await;
     add_inline_files(&mut files, &job.files);
     ProjectInput::single_named(job.language.entrypoint(), job.text.clone(), files)
 }
 
-pub async fn render_output(input: ProjectInput, format: RenderFormat, image: PageImage) -> Result<Vec<u8>, RenderFailure> {
+pub async fn render_output(
+    input: ProjectInput,
+    format: RenderFormat,
+    image: PageImage,
+) -> Result<Vec<u8>, RenderFailure> {
     match format {
         RenderFormat::Pdf => render::pdf(input).await,
         RenderFormat::Png => render::png_page(input, image).await,
@@ -74,12 +97,22 @@ pub async fn render_output(input: ProjectInput, format: RenderFormat, image: Pag
     }
 }
 
-pub async fn render_job(state: &AppState, caller: &ApiCaller, job: SourceJob, format: RenderFormat, image: PageImage) -> Response {
+pub async fn render_job(
+    state: &AppState,
+    caller: &ApiCaller,
+    job: SourceJob,
+    format: RenderFormat,
+    image: PageImage,
+) -> Response {
     prune_cache(state).await;
     let label = job.cache_label(format);
     let page = image.page.to_string();
     let scale = image.scale.to_string();
-    let key = cache_key(&caller.account_id, &[&label, &page, &scale, &job.text], &job.files);
+    let key = cache_key(
+        &caller.account_id,
+        &[&label, &page, &scale, &job.text],
+        &job.files,
+    );
     if let Some(data) = cached_render(state, &key, &label).await {
         return content_response(format.content_type(), data);
     }
@@ -108,11 +141,23 @@ struct CheckResponse {
 pub async fn check_job(state: &AppState, caller: &ApiCaller, job: SourceJob) -> Response {
     let input = project_input(state, caller, &job).await;
     match render::page_count(input).await {
-        Ok(pages) => Json(CheckResponse { valid: true, pages: Some(pages), error: None, details: Vec::new() }).into_response(),
+        Ok(pages) => Json(CheckResponse {
+            valid: true,
+            pages: Some(pages),
+            error: None,
+            details: Vec::new(),
+        })
+        .into_response(),
         Err(failure) => match failure_report(job.typst_source(), failure) {
             FailureReport::Compile(report) => {
                 let report = report.without_wrapper_lines(job.lines_before_code);
-                Json(CheckResponse { valid: false, pages: None, error: Some(report.error), details: report.details }).into_response()
+                Json(CheckResponse {
+                    valid: false,
+                    pages: None,
+                    error: Some(report.error),
+                    details: report.details,
+                })
+                .into_response()
             }
             FailureReport::Other(response) => response,
         },

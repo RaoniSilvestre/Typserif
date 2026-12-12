@@ -4,7 +4,7 @@ use std::io::Read;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Component, Path, PathBuf};
 
-use super::sandbox::{Sandbox, SandboxMode, JAILED_JOBS};
+use super::sandbox::{JAILED_JOBS, Sandbox, SandboxMode};
 use super::settings::latex_settings;
 
 const SOURCE_FOLDER: &str = "source";
@@ -31,7 +31,10 @@ pub fn safe_relative_path(path: &str) -> Option<PathBuf> {
 }
 
 fn create_folder(path: &Path, mode: u32) -> std::io::Result<()> {
-    fs::DirBuilder::new().recursive(true).mode(mode).create(path)
+    fs::DirBuilder::new()
+        .recursive(true)
+        .mode(mode)
+        .create(path)
 }
 
 fn write_new_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
@@ -51,12 +54,17 @@ impl Job {
         let jailed_folder = format!("{JAILED_JOBS}/{name}");
         let host_folder = sandbox.host_path(&jailed_folder);
         fs::DirBuilder::new().mode(0o755).create(&host_folder)?;
-        let job = Job { host_folder, jailed_folder };
+        let job = Job {
+            host_folder,
+            jailed_folder,
+        };
 
         let source = job.host_folder.join(SOURCE_FOLDER);
         create_folder(&source, 0o755)?;
         for (path, bytes) in files {
-            let Some(relative) = safe_relative_path(path) else { continue };
+            let Some(relative) = safe_relative_path(path) else {
+                continue;
+            };
             let destination = source.join(&relative);
             if let Some(parent) = destination.parent() {
                 create_folder(parent, 0o755)?;
@@ -68,7 +76,11 @@ impl Job {
         fs::DirBuilder::new().mode(0o700).create(&output)?;
         if sandbox.mode == SandboxMode::Chroot {
             let settings = latex_settings();
-            std::os::unix::fs::chown(&output, Some(settings.sandbox_user), Some(settings.sandbox_group))?;
+            std::os::unix::fs::chown(
+                &output,
+                Some(settings.sandbox_user),
+                Some(settings.sandbox_group),
+            )?;
         }
         Ok(job)
     }
@@ -83,12 +95,16 @@ impl Job {
 
     pub fn read_output(&self, file_name: &str) -> std::io::Result<Vec<u8>> {
         let path = self.host_folder.join(OUTPUT_FOLDER).join(file_name);
-        let file = fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW).open(path)?;
+        let file = fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW)
+            .open(path)?;
         if !file.metadata()?.is_file() {
             return Err(std::io::Error::from(std::io::ErrorKind::InvalidData));
         }
         let mut bytes = Vec::new();
-        file.take(latex_settings().max_file_bytes).read_to_end(&mut bytes)?;
+        file.take(latex_settings().max_file_bytes)
+            .read_to_end(&mut bytes)?;
         Ok(bytes)
     }
 }

@@ -1,12 +1,12 @@
+use axum::Json;
 use axum::extract::{Query, State};
 use axum::http::StatusCode;
-use axum::Json;
 use serde::{Deserialize, Serialize};
 
-use super::{library, ApiError, FontScope};
+use super::{ApiError, FontScope, library};
+use crate::AppState;
 use crate::accounts::signed_in::ActingAccount;
 use crate::db::sql;
-use crate::AppState;
 
 #[derive(Deserialize)]
 pub struct AvailableQuery {
@@ -24,14 +24,22 @@ fn not_found() -> ApiError {
     (StatusCode::NOT_FOUND, "Not found".to_string())
 }
 
-async fn owner_of(state: &AppState, query: &AvailableQuery, acting_id: &str) -> Result<String, ApiError> {
+async fn owner_of(
+    state: &AppState,
+    query: &AvailableQuery,
+    acting_id: &str,
+) -> Result<String, ApiError> {
     let viewer = Some(acting_id.to_string());
     if let Some(document_id) = &query.document_id {
-        let (document, _) = crate::sharing::access::document_role(state, document_id, &viewer).await.ok_or_else(not_found)?;
+        let (document, _) = crate::sharing::access::document_role(state, document_id, &viewer)
+            .await
+            .ok_or_else(not_found)?;
         return Ok(document.owner_id);
     }
     if let Some(project_id) = &query.project_id {
-        let (project, _) = crate::sharing::access::project_access(state, project_id, &viewer).await.ok_or_else(not_found)?;
+        let (project, _) = crate::sharing::access::project_access(state, project_id, &viewer)
+            .await
+            .ok_or_else(not_found)?;
         return Ok(project.owner_id);
     }
     Ok(acting_id.to_string())
@@ -64,10 +72,16 @@ pub async fn available_fonts(
 
     let mut groups = Vec::new();
     if !owner_families.is_empty() {
-        groups.push(FontGroup { label: owner_label(&state, &owner_id, &acting_id).await, families: owner_families });
+        groups.push(FontGroup {
+            label: owner_label(&state, &owner_id, &acting_id).await,
+            families: owner_families,
+        });
     }
     if !server_families.is_empty() {
-        groups.push(FontGroup { label: "Server fonts", families: server_families });
+        groups.push(FontGroup {
+            label: "Server fonts",
+            families: server_families,
+        });
     }
     Ok(Json(groups))
 }

@@ -1,17 +1,17 @@
 use axum::{
+    Json,
     extract::{Query, State},
     http::StatusCode,
-    Json,
 };
 use axum_extra::extract::cookie::SignedCookieJar;
 use serde::{Deserialize, Serialize};
 
-use super::recorder::{record_ms, summaries, uptime, Metric};
-use super::system::{snapshot, SystemView};
+use super::recorder::{Metric, record_ms, summaries, uptime};
+use super::system::{SystemView, snapshot};
 use super::timeline::TimelineSummary;
+use crate::AppState;
 use crate::admin::users::require_admin;
 use crate::db::sql;
-use crate::AppState;
 
 const LONGEST_PAGE_LOAD_MS: f64 = 120_000.0;
 
@@ -56,7 +56,11 @@ pub struct PerformanceView {
 }
 
 async fn count(state: &AppState, query: &'static str) -> i64 {
-    sqlx::query_as::<_, (i64,)>(sql(query)).fetch_one(&state.db).await.map(|(value,)| value).unwrap_or(0)
+    sqlx::query_as::<_, (i64,)>(sql(query))
+        .fetch_one(&state.db)
+        .await
+        .map(|(value,)| value)
+        .unwrap_or(0)
 }
 
 async fn content_view(state: &AppState) -> ContentView {
@@ -71,8 +75,14 @@ async fn content_view(state: &AppState) -> ContentView {
 
 async fn activity_view(state: &AppState) -> ActivityView {
     let (live_documents, live_connections) = crate::realtime::rooms::activity(state).await;
-    let (latex_compiles_running, latex_compiles_allowed) = crate::compile::tectonic::compile_slots_in_use();
-    ActivityView { live_documents, live_connections, latex_compiles_running, latex_compiles_allowed }
+    let (latex_compiles_running, latex_compiles_allowed) =
+        crate::compile::tectonic::compile_slots_in_use();
+    ActivityView {
+        live_documents,
+        live_connections,
+        latex_compiles_running,
+        latex_compiles_allowed,
+    }
 }
 
 pub async fn performance(
@@ -82,7 +92,9 @@ pub async fn performance(
 ) -> Result<Json<PerformanceView>, (StatusCode, String)> {
     require_admin(&state, &jar).await?;
     let (window_minutes, minutes_per_point) = period_minutes(query.period.as_deref());
-    let system = tokio::task::spawn_blocking(snapshot).await.unwrap_or_default();
+    let system = tokio::task::spawn_blocking(snapshot)
+        .await
+        .unwrap_or_default();
 
     Ok(Json(PerformanceView {
         uptime_seconds: uptime().as_secs(),
@@ -90,7 +102,9 @@ pub async fn performance(
         system,
         activity: activity_view(&state).await,
         content: content_view(&state).await,
-        timings: summaries(window_minutes, minutes_per_point).into_iter().collect(),
+        timings: summaries(window_minutes, minutes_per_point)
+            .into_iter()
+            .collect(),
     }))
 }
 
@@ -99,11 +113,17 @@ pub struct PageLoadReport {
     duration_ms: f64,
 }
 
-pub async fn report_page_load(jar: SignedCookieJar, Json(report): Json<PageLoadReport>) -> StatusCode {
+pub async fn report_page_load(
+    jar: SignedCookieJar,
+    Json(report): Json<PageLoadReport>,
+) -> StatusCode {
     if jar.get("session_user_id").is_none() {
         return StatusCode::UNAUTHORIZED;
     }
-    if report.duration_ms.is_finite() && report.duration_ms > 0.0 && report.duration_ms <= LONGEST_PAGE_LOAD_MS {
+    if report.duration_ms.is_finite()
+        && report.duration_ms > 0.0
+        && report.duration_ms <= LONGEST_PAGE_LOAD_MS
+    {
         record_ms(Metric::PageLoad, report.duration_ms, false);
     }
     StatusCode::NO_CONTENT

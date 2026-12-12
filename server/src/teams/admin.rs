@@ -1,16 +1,16 @@
+use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
-use axum::Json;
 use axum_extra::extract::cookie::SignedCookieJar;
 use serde::Serialize;
 use sqlx::FromRow;
 
-use super::handlers::{internal_error, remove_team_account};
 use super::ApiError;
+use super::handlers::{internal_error, remove_team_account};
+use crate::AppState;
 use crate::accounts::client_info::ClientInfo;
 use crate::admin::{audit, users::require_admin};
 use crate::db::sql;
-use crate::AppState;
 
 #[derive(Serialize, FromRow)]
 pub struct AdminTeamView {
@@ -23,7 +23,10 @@ pub struct AdminTeamView {
     pub created_at: String,
 }
 
-pub async fn list_all_teams(State(state): State<AppState>, jar: SignedCookieJar) -> Result<Json<Vec<AdminTeamView>>, ApiError> {
+pub async fn list_all_teams(
+    State(state): State<AppState>,
+    jar: SignedCookieJar,
+) -> Result<Json<Vec<AdminTeamView>>, ApiError> {
     require_admin(&state, &jar).await?;
     let teams = sqlx::query_as::<_, AdminTeamView>(sql(
         "SELECT t.id, t.name, t.icon, t.color, \

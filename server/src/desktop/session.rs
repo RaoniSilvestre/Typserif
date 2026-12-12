@@ -19,7 +19,9 @@ pub struct DeviceLoginResponse {
     pub email: String,
 }
 
-pub(super) fn ensure_supported_client(client_version: Option<&str>) -> Result<(), (StatusCode, String)> {
+pub(super) fn ensure_supported_client(
+    client_version: Option<&str>,
+) -> Result<(), (StatusCode, String)> {
     match client_version {
         Some(version) if !version_at_least(version, MIN_DESKTOP_VERSION) => Err((
             StatusCode::UPGRADE_REQUIRED,
@@ -65,7 +67,9 @@ pub async fn login(
     ensure_supported_client(payload.client_version.as_deref())?;
 
     let settings = crate::accounts::auth_settings::load(&state).await;
-    state.login_guard.ensure_allowed(DESKTOP_LOGIN_SCOPE, &payload.email, &client.ip_address)?;
+    state
+        .login_guard
+        .ensure_allowed(DESKTOP_LOGIN_SCOPE, &payload.email, &client.ip_address)?;
 
     let user = crate::accounts::lookup::user_by_email(&state, &payload.email).await?;
     let stored_hash = user.as_ref().map(|user| user.password_hash.as_str());
@@ -73,27 +77,49 @@ pub async fn login(
     let user = match user {
         Some(user) if verified => user,
         _ => {
-            state.login_guard.record_failure(DESKTOP_LOGIN_SCOPE, &payload.email, &client.ip_address, settings.lockout_rules());
-            return Err((StatusCode::UNAUTHORIZED, "Invalid email or password".to_string()));
+            state.login_guard.record_failure(
+                DESKTOP_LOGIN_SCOPE,
+                &payload.email,
+                &client.ip_address,
+                settings.lockout_rules(),
+            );
+            return Err((
+                StatusCode::UNAUTHORIZED,
+                "Invalid email or password".to_string(),
+            ));
         }
     };
 
     if !settings.password_login_enabled && user.is_admin == 0 {
-        return Err((StatusCode::FORBIDDEN, "Password sign-in is disabled on this server".to_string()));
+        return Err((
+            StatusCode::FORBIDDEN,
+            "Password sign-in is disabled on this server".to_string(),
+        ));
     }
-    if crate::accounts::auth_settings::verification_required(&state, &settings) && user.email_verified == 0 {
-        return Err((StatusCode::PRECONDITION_REQUIRED, "Verify your email address before signing in".to_string()));
+    if crate::accounts::auth_settings::verification_required(&state, &settings)
+        && user.email_verified == 0
+    {
+        return Err((
+            StatusCode::PRECONDITION_REQUIRED,
+            "Verify your email address before signing in".to_string(),
+        ));
     }
     if user.password_change_required != 0 {
-        return Err((StatusCode::FORBIDDEN, "Sign in on the website first to choose a new password".to_string()));
+        return Err((
+            StatusCode::FORBIDDEN,
+            "Sign in on the website first to choose a new password".to_string(),
+        ));
     }
     if user.two_factor_method.is_some() {
         return Err((
             StatusCode::FORBIDDEN,
-            "This account uses two-factor authentication. Sign in through the browser instead.".to_string(),
+            "This account uses two-factor authentication. Sign in through the browser instead."
+                .to_string(),
         ));
     }
-    state.login_guard.record_success(DESKTOP_LOGIN_SCOPE, &payload.email);
+    state
+        .login_guard
+        .record_success(DESKTOP_LOGIN_SCOPE, &payload.email);
 
     let token = issue_device_token(&state, &user.id, payload.device_name).await?;
 
@@ -143,11 +169,12 @@ pub async fn logout(
         "Missing Authorization header".to_string(),
     ))?;
 
-    let token_id = sqlx::query_as::<_, (String,)>(sql("SELECT id FROM device_tokens WHERE token_hash = $1"))
-        .bind(hash_token(&token))
-        .fetch_optional(&state.db)
-        .await
-        .map_err(crate::http::server_errors::hidden)?;
+    let token_id =
+        sqlx::query_as::<_, (String,)>(sql("SELECT id FROM device_tokens WHERE token_hash = $1"))
+            .bind(hash_token(&token))
+            .fetch_optional(&state.db)
+            .await
+            .map_err(crate::http::server_errors::hidden)?;
 
     sqlx::query(sql("DELETE FROM device_tokens WHERE token_hash = $1"))
         .bind(hash_token(&token))

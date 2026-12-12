@@ -1,14 +1,14 @@
 use serde::Serialize;
+use typst::World;
 use typst::introspection::PagedPosition;
 use typst::layout::{Abs, Frame, FrameItem, Point, Transform};
 use typst::syntax::{LinkedNode, Side, Source, Span, SyntaxKind};
-use typst::World;
 use typst_ide::Jump;
 use typst_layout::PagedDocument;
 
 use crate::compile::compiler::{ClickTarget, CompileFailure, PagePoint};
-use crate::compile::page_text::{nearest_text_point, ClickSearch};
-use crate::compile::world::{project_path, MemoryWorld};
+use crate::compile::page_text::{ClickSearch, nearest_text_point};
+use crate::compile::world::{MemoryWorld, project_path};
 
 const CARET_ASCENT: f64 = 0.8;
 const NEW_LINE_DISTANCE: f64 = 1.6;
@@ -82,7 +82,11 @@ pub fn page_point(document: &PagedDocument, position: &PagedPosition) -> Option<
     if size.x <= Abs::zero() || size.y <= Abs::zero() {
         return None;
     }
-    Some(PagePoint { page: position.page.get(), x: position.point.x / size.x, y: position.point.y / size.y })
+    Some(PagePoint {
+        page: position.page.get(),
+        x: position.point.x / size.x,
+        y: position.point.y / size.y,
+    })
 }
 
 fn source_at(world: &MemoryWorld, path: &str, utf16_offset: usize) -> Option<(Source, usize)> {
@@ -113,7 +117,12 @@ pub fn with_utf16_ranges(world: &MemoryWorld, failure: CompileFailure) -> Compil
         .collect()
 }
 
-pub fn cursor_positions(world: &MemoryWorld, document: &PagedDocument, path: &str, utf16_offset: usize) -> Vec<PagePoint> {
+pub fn cursor_positions(
+    world: &MemoryWorld,
+    document: &PagedDocument,
+    path: &str,
+    utf16_offset: usize,
+) -> Vec<PagePoint> {
     let Some((source, cursor)) = source_at(world, path, utf16_offset) else {
         return Vec::new();
     };
@@ -123,7 +132,13 @@ pub fn cursor_positions(world: &MemoryWorld, document: &PagedDocument, path: &st
         .collect()
 }
 
-pub fn click_target(world: &MemoryWorld, document: &PagedDocument, page: usize, x: f64, y: f64) -> Option<ClickTarget> {
+pub fn click_target(
+    world: &MemoryWorld,
+    document: &PagedDocument,
+    page: usize,
+    x: f64,
+    y: f64,
+) -> Option<ClickTarget> {
     let size = document.pages().get(page.checked_sub(1)?)?.frame.size();
     let position = PagedPosition {
         page: std::num::NonZeroUsize::new(page)?,
@@ -137,14 +152,25 @@ pub fn click_target(world: &MemoryWorld, document: &PagedDocument, page: usize, 
             let editable = LinkedNode::new(source.root())
                 .leaf_at(byte, Side::After)
                 .is_some_and(|leaf| is_editable_markup(leaf.kind()));
-            Some(ClickTarget::Source { path, offset, editable })
+            Some(ClickTarget::Source {
+                path,
+                offset,
+                editable,
+            })
         }
         Jump::Position(target) => page_point(document, &target).map(ClickTarget::Page),
         Jump::Url(_) => None,
     }
 }
 
-pub fn click_target_near(world: &MemoryWorld, document: &PagedDocument, page: usize, x: f64, y: f64, search: ClickSearch) -> Option<ClickTarget> {
+pub fn click_target_near(
+    world: &MemoryWorld,
+    document: &PagedDocument,
+    page: usize,
+    x: f64,
+    y: f64,
+    search: ClickSearch,
+) -> Option<ClickTarget> {
     if search == ClickSearch::Nearest {
         if let Some(target) = click_target(world, document, page, x, y) {
             return Some(target);
@@ -166,14 +192,26 @@ pub fn click_target_near(world: &MemoryWorld, document: &PagedDocument, page: us
     })
 }
 
-pub fn caret(world: &MemoryWorld, document: &PagedDocument, path: &str, utf16_offset: usize) -> Option<Caret> {
+pub fn caret(
+    world: &MemoryWorld,
+    document: &PagedDocument,
+    path: &str,
+    utf16_offset: usize,
+) -> Option<Caret> {
     let (source, cursor) = source_at(world, path, utf16_offset)?;
     let root = LinkedNode::new(source.root());
-    let hit = match text_leaf_at(&root, cursor).and_then(|(span, within)| caret_hit(document, span, within)) {
+    let hit = match text_leaf_at(&root, cursor)
+        .and_then(|(span, within)| caret_hit(document, span, within))
+    {
         Some(hit) => hit,
         None => {
             let sides = [Side::Before, Side::After];
-            if !source.text().is_empty() && !sides.iter().any(|side| root.leaf_at(cursor, *side).is_some_and(|leaf| is_in_markup(&leaf))) {
+            if !source.text().is_empty()
+                && !sides.iter().any(|side| {
+                    root.leaf_at(cursor, *side)
+                        .is_some_and(|leaf| is_in_markup(&leaf))
+                })
+            {
                 return None;
             }
             match caret_after_previous_text(document, &source, &root, cursor) {
@@ -187,20 +225,37 @@ pub fn caret(world: &MemoryWorld, document: &PagedDocument, path: &str, utf16_of
         return None;
     }
     let top = hit.point.y - hit.font_size * CARET_ASCENT;
-    Some(Caret { page: hit.page, x: hit.point.x / size.x, y: top / size.y, height: hit.font_size / size.y })
+    Some(Caret {
+        page: hit.page,
+        x: hit.point.x / size.x,
+        y: top / size.y,
+        height: hit.font_size / size.y,
+    })
 }
 
 fn caret_hit(document: &PagedDocument, span: Span, within: usize) -> Option<CaretHit> {
     let mut best = None;
     for (index, page) in document.pages().iter().enumerate() {
-        if find_caret(&page.frame, Transform::identity(), span, within, index + 1, &mut best) {
+        if find_caret(
+            &page.frame,
+            Transform::identity(),
+            span,
+            within,
+            index + 1,
+            &mut best,
+        ) {
             break;
         }
     }
     best
 }
 
-fn caret_after_previous_text(document: &PagedDocument, source: &Source, root: &LinkedNode, cursor: usize) -> Option<CaretHit> {
+fn caret_after_previous_text(
+    document: &PagedDocument,
+    source: &Source,
+    root: &LinkedNode,
+    cursor: usize,
+) -> Option<CaretHit> {
     let mut leaf = root.leaf_at(cursor, Side::Before)?;
     for _ in 0..MAX_LEAVES_BACK {
         let range = leaf.range();
@@ -208,7 +263,8 @@ fn caret_after_previous_text(document: &PagedDocument, source: &Source, root: &L
             if let Some(mut hit) = caret_hit(document, leaf.span(), range.len()) {
                 let between = &source.text()[range.end..cursor];
                 let line_breaks = between.matches('\n').count();
-                let starts_new_line = line_breaks >= 2 || (line_breaks == 1 && !between.trim().is_empty());
+                let starts_new_line =
+                    line_breaks >= 2 || (line_breaks == 1 && !between.trim().is_empty());
                 if starts_new_line {
                     if let Some(start) = caret_hit(document, leaf.span(), 0) {
                         hit.point.x = start.point.x;
@@ -228,14 +284,28 @@ fn empty_page_caret(document: &PagedDocument) -> Option<Caret> {
     if height <= Abs::zero() {
         return None;
     }
-    Some(Caret { page: 1, x: EMPTY_PAGE_CARET_X, y: EMPTY_PAGE_CARET_Y, height: Abs::pt(EMPTY_PAGE_CARET_PT) / height })
+    Some(Caret {
+        page: 1,
+        x: EMPTY_PAGE_CARET_X,
+        y: EMPTY_PAGE_CARET_Y,
+        height: Abs::pt(EMPTY_PAGE_CARET_PT) / height,
+    })
 }
 
-fn find_caret(frame: &Frame, transform: Transform, span: Span, within: usize, page: usize, best: &mut Option<CaretHit>) -> bool {
+fn find_caret(
+    frame: &Frame,
+    transform: Transform,
+    span: Span,
+    within: usize,
+    page: usize,
+    best: &mut Option<CaretHit>,
+) -> bool {
     for &(position, ref item) in frame.items() {
         match item {
             FrameItem::Group(group) => {
-                let inner = transform.pre_concat(Transform::translate(position.x, position.y)).pre_concat(group.transform);
+                let inner = transform
+                    .pre_concat(Transform::translate(position.x, position.y))
+                    .pre_concat(group.transform);
                 if find_caret(&group.frame, inner, span, within, page, best) {
                     return true;
                 }
@@ -256,7 +326,12 @@ fn find_caret(frame: &Frame, transform: Transform, span: Span, within: usize, pa
                         };
                         if let Some((caret_x, hit_end, exact)) = found {
                             let point = Point::new(caret_x, position.y).transform(transform);
-                            *best = Some(CaretHit { end: hit_end, page, point, font_size: text.size });
+                            *best = Some(CaretHit {
+                                end: hit_end,
+                                page,
+                                point,
+                                font_size: text.size,
+                            });
                             if exact {
                                 return true;
                             }

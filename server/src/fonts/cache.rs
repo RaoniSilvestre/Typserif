@@ -2,9 +2,9 @@ use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
-use super::{extension_of, FontScope, COMPILE_FOLDER};
-use crate::db::sql;
+use super::{COMPILE_FOLDER, FontScope, extension_of};
 use crate::AppState;
+use crate::db::sql;
 
 const MAX_CACHED_LIBRARIES: usize = 64;
 
@@ -53,7 +53,9 @@ fn missing_files() -> &'static Mutex<HashSet<String>> {
 }
 
 pub fn is_missing(file_id: &str) -> bool {
-    missing_files().lock().is_ok_and(|missing| missing.contains(file_id))
+    missing_files()
+        .lock()
+        .is_ok_and(|missing| missing.contains(file_id))
 }
 
 fn note_missing(file_id: &str, found: bool) {
@@ -104,11 +106,20 @@ async fn load(state: &AppState, scope: &FontScope) -> Vec<CachedFont> {
         match state.file_storage.load(data, storage_key).await {
             Ok(data) => {
                 note_missing(&file_id, true);
-                fonts.push(CachedFont { file_id, family, file_name, weight, style, data: Arc::new(data) });
+                fonts.push(CachedFont {
+                    file_id,
+                    family,
+                    file_name,
+                    weight,
+                    style,
+                    data: Arc::new(data),
+                });
             }
             Err((_, message)) => {
                 note_missing(&file_id, false);
-                tracing::warn!("Font {file_name} of {family} is missing from storage ({message}). Add the font again to replace it.");
+                tracing::warn!(
+                    "Font {file_name} of {family} is missing from storage ({message}). Add the font again to replace it."
+                );
             }
         }
     }
@@ -121,7 +132,10 @@ pub async fn library_fonts(state: &AppState, scope: &FontScope) -> Arc<Vec<Cache
         return Arc::new(Vec::new());
     }
     if let Ok(cached) = libraries().lock() {
-        if let Some(library) = cached.get(scope.key()).filter(|library| library.signature == current) {
+        if let Some(library) = cached
+            .get(scope.key())
+            .filter(|library| library.signature == current)
+        {
             return library.fonts.clone();
         }
     }
@@ -131,7 +145,13 @@ pub async fn library_fonts(state: &AppState, scope: &FontScope) -> Arc<Vec<Cache
         if cached.len() >= MAX_CACHED_LIBRARIES {
             cached.clear();
         }
-        cached.insert(scope.key().to_string(), CachedLibrary { signature: current, fonts: fonts.clone() });
+        cached.insert(
+            scope.key().to_string(),
+            CachedLibrary {
+                signature: current,
+                fonts: fonts.clone(),
+            },
+        );
     }
     fonts
 }

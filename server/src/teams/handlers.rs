@@ -1,19 +1,19 @@
+use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
-use axum::Json;
 use axum_extra::extract::cookie::SignedCookieJar;
 use serde::{Deserialize, Serialize};
 use sqlx::FromRow;
 use uuid::Uuid;
 
-use super::settings::{team_overview, TeamOverview};
-use super::{policy, require_role, ApiError, TeamRole};
+use super::settings::{TeamOverview, team_overview};
+use super::{ApiError, TeamRole, policy, require_role};
+use crate::AppState;
 use crate::accounts::passwords;
 use crate::accounts::usernames::TakenUsernames;
 use crate::db::{sql, timestamp_now};
-use crate::file_storage::cleanup::{remove_unused, stored_keys, FileHolder};
+use crate::file_storage::cleanup::{FileHolder, remove_unused, stored_keys};
 use crate::packages::handles;
-use crate::AppState;
 
 const MAX_NAME_LENGTH: usize = 80;
 
@@ -67,24 +67,40 @@ pub fn internal_error(error: sqlx::Error) -> ApiError {
 pub(super) fn clean_name(name: &str) -> Result<String, ApiError> {
     let name = name.trim();
     if name.is_empty() {
-        return Err((StatusCode::BAD_REQUEST, "Team name cannot be empty".to_string()));
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "Team name cannot be empty".to_string(),
+        ));
     }
     if name.chars().count() > MAX_NAME_LENGTH {
-        return Err((StatusCode::BAD_REQUEST, format!("Team name can be at most {MAX_NAME_LENGTH} characters")));
+        return Err((
+            StatusCode::BAD_REQUEST,
+            format!("Team name can be at most {MAX_NAME_LENGTH} characters"),
+        ));
     }
     Ok(name.to_string())
 }
 
-pub(super) async fn account_name_for(state: &AppState, team_name: &str, team_id: &str) -> Result<String, ApiError> {
+pub(super) async fn account_name_for(
+    state: &AppState,
+    team_name: &str,
+    team_id: &str,
+) -> Result<String, ApiError> {
     let taken = TakenUsernames::load(state, team_id).await?;
     if !taken.contains(team_name) {
         return Ok(team_name.to_string());
     }
-    let numbered = (2..=50).map(|number| format!("{team_name} ({number})")).find(|candidate| !taken.contains(candidate));
+    let numbered = (2..=50)
+        .map(|number| format!("{team_name} ({number})"))
+        .find(|candidate| !taken.contains(candidate));
     Ok(numbered.unwrap_or_else(|| format!("{team_name} ({})", &team_id[..8])))
 }
 
-pub async fn team_summary(state: &AppState, team_id: &str, user_id: &str) -> Result<TeamSummary, ApiError> {
+pub async fn team_summary(
+    state: &AppState,
+    team_id: &str,
+    user_id: &str,
+) -> Result<TeamSummary, ApiError> {
     sqlx::query_as::<_, TeamSummary>(sql(
         "SELECT t.id, t.name, t.description, t.icon, t.color, t.default_role, h.handle AS namespace, m.role, \
          CAST((SELECT COUNT(*) FROM team_members c WHERE c.team_id = t.id) AS BIGINT) AS member_count, t.created_at \
@@ -99,7 +115,10 @@ pub async fn team_summary(state: &AppState, team_id: &str, user_id: &str) -> Res
     .ok_or((StatusCode::NOT_FOUND, "Team not found".to_string()))
 }
 
-pub async fn team_members(state: &AppState, team_id: &str) -> Result<Vec<TeamMemberView>, ApiError> {
+pub async fn team_members(
+    state: &AppState,
+    team_id: &str,
+) -> Result<Vec<TeamMemberView>, ApiError> {
     sqlx::query_as::<_, TeamMemberView>(sql(
         "SELECT m.user_id, u.username, COALESCE(u.email, '') AS email, m.role, m.created_at \
          FROM team_members m INNER JOIN users u ON u.id = m.user_id WHERE m.team_id = $1 \
@@ -126,9 +145,14 @@ pub async fn user_teams(state: &AppState, user_id: &str) -> Result<Vec<TeamSumma
     .await
 }
 
-pub async fn list_teams(State(state): State<AppState>, jar: SignedCookieJar) -> Result<Json<Vec<TeamSummary>>, ApiError> {
+pub async fn list_teams(
+    State(state): State<AppState>,
+    jar: SignedCookieJar,
+) -> Result<Json<Vec<TeamSummary>>, ApiError> {
     let user_id = session_user(&jar)?;
-    Ok(Json(user_teams(&state, &user_id).await.map_err(internal_error)?))
+    Ok(Json(
+        user_teams(&state, &user_id).await.map_err(internal_error)?,
+    ))
 }
 
 pub async fn create_team(
@@ -159,25 +183,32 @@ pub async fn create_team(
     .await
     .map_err(internal_error)?;
     handles::store(&mut transaction, &team_id, &namespace).await?;
-    sqlx::query(sql("INSERT INTO teams (id, name, created_by, created_at) VALUES ($1, $2, $3, $4)"))
-        .bind(&team_id)
-        .bind(&name)
-        .bind(&user_id)
-        .bind(&now)
-        .execute(&mut *transaction)
-        .await
-        .map_err(internal_error)?;
-    sqlx::query(sql("INSERT INTO team_members (team_id, user_id, role, created_at) VALUES ($1, $2, $3, $4)"))
-        .bind(&team_id)
-        .bind(&user_id)
-        .bind(TeamRole::Owner.as_str())
-        .bind(&now)
-        .execute(&mut *transaction)
-        .await
-        .map_err(internal_error)?;
+    sqlx::query(sql(
+        "INSERT INTO teams (id, name, created_by, created_at) VALUES ($1, $2, $3, $4)",
+    ))
+    .bind(&team_id)
+    .bind(&name)
+    .bind(&user_id)
+    .bind(&now)
+    .execute(&mut *transaction)
+    .await
+    .map_err(internal_error)?;
+    sqlx::query(sql(
+        "INSERT INTO team_members (team_id, user_id, role, created_at) VALUES ($1, $2, $3, $4)",
+    ))
+    .bind(&team_id)
+    .bind(&user_id)
+    .bind(TeamRole::Owner.as_str())
+    .bind(&now)
+    .execute(&mut *transaction)
+    .await
+    .map_err(internal_error)?;
     transaction.commit().await.map_err(internal_error)?;
 
-    Ok((StatusCode::CREATED, Json(team_summary(&state, &team_id, &user_id).await?)))
+    Ok((
+        StatusCode::CREATED,
+        Json(team_summary(&state, &team_id, &user_id).await?),
+    ))
 }
 
 pub async fn get_team(
@@ -190,7 +221,12 @@ pub async fn get_team(
     let members = team_members(&state, &team_id).await?;
     let max_members = policy::load_policy(&state).await.max_members_per_team;
     let overview = team_overview(&state, &team_id).await?;
-    Ok(Json(TeamDetail { summary, members, max_members, overview }))
+    Ok(Json(TeamDetail {
+        summary,
+        members,
+        max_members,
+        overview,
+    }))
 }
 
 pub async fn delete_team(
@@ -200,7 +236,10 @@ pub async fn delete_team(
 ) -> Result<StatusCode, ApiError> {
     let user_id = session_user(&jar)?;
     if require_role(&state, &team_id, &user_id).await? != TeamRole::Owner {
-        return Err((StatusCode::FORBIDDEN, "Only the owner can delete the team".to_string()));
+        return Err((
+            StatusCode::FORBIDDEN,
+            "Only the owner can delete the team".to_string(),
+        ));
     }
     remove_team_account(&state, &team_id).await?;
     Ok(StatusCode::NO_CONTENT)
@@ -208,11 +247,13 @@ pub async fn delete_team(
 
 pub async fn remove_team_account(state: &AppState, team_id: &str) -> Result<(), ApiError> {
     let file_keys = stored_keys(state, FileHolder::Account(team_id)).await;
-    sqlx::query(sql("DELETE FROM users WHERE id = $1 AND account_kind = 'team'"))
-        .bind(team_id)
-        .execute(&state.db)
-        .await
-        .map_err(internal_error)?;
+    sqlx::query(sql(
+        "DELETE FROM users WHERE id = $1 AND account_kind = 'team'",
+    ))
+    .bind(team_id)
+    .execute(&state.db)
+    .await
+    .map_err(internal_error)?;
     remove_unused(state, file_keys);
     crate::trash::purge::remove_orphans(state).await;
     crate::sharing::access::revoke_user_sessions(state, team_id).await;

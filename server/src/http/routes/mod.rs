@@ -10,19 +10,19 @@ mod drive;
 mod fonts;
 mod git;
 mod integrations;
+mod live;
 mod notifications;
 mod organize;
-mod live;
 mod packages;
 mod public_api;
 mod sharing;
 mod teams;
 
-use axum::{routing::get, Router};
+use axum::{Router, routing::get};
 use tower_http::trace::TraceLayer;
 
 use crate::http::{request_context, request_trace::request_span, security_headers, static_files};
-use crate::{metrics, AppState};
+use crate::{AppState, metrics};
 
 fn api_routes() -> Router<AppState> {
     Router::new()
@@ -52,21 +52,54 @@ pub fn build_router(state: AppState) -> Router {
             "/api",
             api_routes()
                 .nest("/desktop", desktop::routes())
-                .layer(axum::middleware::from_fn(metrics::middleware::time_requests))
+                .layer(axum::middleware::from_fn(
+                    metrics::middleware::time_requests,
+                ))
                 .layer(TraceLayer::new_for_http().make_span_with(request_span)),
         )
         .nest(
             "/v1",
-            public_api::routes().layer(axum::middleware::from_fn(metrics::middleware::time_requests)).layer(TraceLayer::new_for_http().make_span_with(request_span)),
+            public_api::routes()
+                .layer(axum::middleware::from_fn(
+                    metrics::middleware::time_requests,
+                ))
+                .layer(TraceLayer::new_for_http().make_span_with(request_span)),
         )
-        .nest("/yjs", live::routes().layer(TraceLayer::new_for_http().make_span_with(request_span)))
-        .route("/pdf/{slug}", get(crate::sharing::public_links::serve::serve_pdf).layer(TraceLayer::new_for_http().make_span_with(request_span)))
-        .route("/image/{file}", get(crate::drive::drawing_images::serve_public_image).layer(TraceLayer::new_for_http().make_span_with(request_span)))
-        .route("/dav", axum::routing::any(crate::integrations::webdav::handle).layer(crate::http::upload_limits::file_uploads()))
-        .route("/dav/{*path}", axum::routing::any(crate::integrations::webdav::handle).layer(crate::http::upload_limits::file_uploads()))
-        .route("/_app/immutable/{*asset}", static_files::hashed_assets(&static_dir))
+        .nest(
+            "/yjs",
+            live::routes().layer(TraceLayer::new_for_http().make_span_with(request_span)),
+        )
+        .route(
+            "/pdf/{slug}",
+            get(crate::sharing::public_links::serve::serve_pdf)
+                .layer(TraceLayer::new_for_http().make_span_with(request_span)),
+        )
+        .route(
+            "/image/{file}",
+            get(crate::drive::drawing_images::serve_public_image)
+                .layer(TraceLayer::new_for_http().make_span_with(request_span)),
+        )
+        .route(
+            "/dav",
+            axum::routing::any(crate::integrations::webdav::handle)
+                .layer(crate::http::upload_limits::file_uploads()),
+        )
+        .route(
+            "/dav/{*path}",
+            axum::routing::any(crate::integrations::webdav::handle)
+                .layer(crate::http::upload_limits::file_uploads()),
+        )
+        .route(
+            "/_app/immutable/{*asset}",
+            static_files::hashed_assets(&static_dir),
+        )
         .fallback_service(static_files::web_app(&static_dir))
-        .layer(axum::middleware::from_fn_with_state(state.clone(), request_context::attach_request_context))
-        .layer(axum::middleware::from_fn(security_headers::add_security_headers))
+        .layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            request_context::attach_request_context,
+        ))
+        .layer(axum::middleware::from_fn(
+            security_headers::add_security_headers,
+        ))
         .with_state(state)
 }

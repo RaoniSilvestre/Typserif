@@ -31,14 +31,31 @@ fn custom_book(custom_fonts: Vec<typst::text::FontInfo>) -> Option<LazyHash<Font
 }
 
 impl PreparedFiles {
-    pub fn new(files: HashMap<String, Vec<u8>>, local_packages: HashMap<String, HashMap<String, Vec<u8>>>) -> Self {
-        let files: HashMap<String, Bytes> = files.into_iter().map(|(name, data)| (name, Bytes::new(data))).collect();
+    pub fn new(
+        files: HashMap<String, Vec<u8>>,
+        local_packages: HashMap<String, HashMap<String, Vec<u8>>>,
+    ) -> Self {
+        let files: HashMap<String, Bytes> = files
+            .into_iter()
+            .map(|(name, data)| (name, Bytes::new(data)))
+            .collect();
         let local_packages = local_packages
             .into_iter()
-            .map(|(key, package_files)| (key, package_files.into_iter().map(|(path, data)| (path, Bytes::new(data))).collect()))
+            .map(|(key, package_files)| {
+                (
+                    key,
+                    package_files
+                        .into_iter()
+                        .map(|(path, data)| (path, Bytes::new(data)))
+                        .collect(),
+                )
+            })
             .collect();
 
-        let mut font_names: Vec<&String> = files.keys().filter(|name| crate::fonts::is_font_name(name)).collect();
+        let mut font_names: Vec<&String> = files
+            .keys()
+            .filter(|name| crate::fonts::is_font_name(name))
+            .collect();
         font_names.sort();
         let mut custom_fonts = Vec::new();
         let mut fonts = Vec::new();
@@ -51,7 +68,13 @@ impl PreparedFiles {
             }
         }
 
-        Self { files, local_packages, custom_book: custom_book(custom_fonts), fonts, font_file_names }
+        Self {
+            files,
+            local_packages,
+            custom_book: custom_book(custom_fonts),
+            fonts,
+            font_file_names,
+        }
     }
 
     pub fn with_texts(&self, texts: HashMap<String, String>) -> Self {

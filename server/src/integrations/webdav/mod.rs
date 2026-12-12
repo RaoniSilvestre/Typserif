@@ -5,24 +5,36 @@ mod xml;
 
 use axum::body::Bytes;
 use axum::extract::{OriginalUri, State};
-use axum::http::{header, HeaderMap, HeaderValue, Method, StatusCode};
+use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 
+use crate::AppState;
+use crate::accounts::client_info::ClientInfo;
 use resolve::Resource;
 use xml::Entry;
-use crate::accounts::client_info::ClientInfo;
-use crate::AppState;
 
 const PREFIX: &str = "/dav";
-const ALLOWED: &str = "OPTIONS, GET, HEAD, PUT, DELETE, MKCOL, MOVE, PROPFIND, PROPPATCH, LOCK, UNLOCK";
+const ALLOWED: &str =
+    "OPTIONS, GET, HEAD, PUT, DELETE, MKCOL, MOVE, PROPFIND, PROPPATCH, LOCK, UNLOCK";
 
 fn segments_of(path: &str) -> Vec<String> {
-    path.strip_prefix(PREFIX).unwrap_or(path).split('/').filter(|segment| !segment.is_empty()).map(xml::decode_segment).collect()
+    path.strip_prefix(PREFIX)
+        .unwrap_or(path)
+        .split('/')
+        .filter(|segment| !segment.is_empty())
+        .map(xml::decode_segment)
+        .collect()
 }
 
 fn href_for(segments: &[String], collection: bool) -> String {
     let mut href = format!("{PREFIX}/");
-    href.push_str(&segments.iter().map(|segment| xml::encode_segment(segment)).collect::<Vec<_>>().join("/"));
+    href.push_str(
+        &segments
+            .iter()
+            .map(|segment| xml::encode_segment(segment))
+            .collect::<Vec<_>>()
+            .join("/"),
+    );
     if collection && !segments.is_empty() {
         href.push('/');
     }
@@ -38,29 +50,55 @@ fn error_response((status, message): (StatusCode, String)) -> Response {
 }
 
 fn unauthorized() -> Response {
-    let mut response = plain(StatusCode::UNAUTHORIZED, "Sign in with your email and an app password from Settings, Security");
-    response.headers_mut().insert(header::WWW_AUTHENTICATE, HeaderValue::from_static("Basic realm=\"Typserif\", charset=\"UTF-8\""));
+    let mut response = plain(
+        StatusCode::UNAUTHORIZED,
+        "Sign in with your email and an app password from Settings, Security",
+    );
+    response.headers_mut().insert(
+        header::WWW_AUTHENTICATE,
+        HeaderValue::from_static("Basic realm=\"Typserif\", charset=\"UTF-8\""),
+    );
     response
 }
 
 fn xml_response(status: StatusCode, body: String) -> Response {
-    (status, [(header::CONTENT_TYPE, "application/xml; charset=utf-8")], body).into_response()
+    (
+        status,
+        [(header::CONTENT_TYPE, "application/xml; charset=utf-8")],
+        body,
+    )
+        .into_response()
 }
 
 async fn entry_for(state: &AppState, segments: &[String], resource: Resource) -> Entry {
     let size = match &resource {
         Resource::File { size, .. } => Some(*size as usize),
-        Resource::Document { .. } | Resource::ProjectFile { .. } => content::read(state, &resource).await.ok().map(|data| data.len()),
+        Resource::Document { .. } | Resource::ProjectFile { .. } => content::read(state, &resource)
+            .await
+            .ok()
+            .map(|data| data.len()),
         _ => None,
     };
-    Entry { href: href_for(segments, resource.is_collection()), resource, size }
+    Entry {
+        href: href_for(segments, resource.is_collection()),
+        resource,
+        size,
+    }
 }
 
-async fn propfind(state: &AppState, owner_id: &str, segments: Vec<String>, headers: &HeaderMap) -> Response {
+async fn propfind(
+    state: &AppState,
+    owner_id: &str,
+    segments: Vec<String>,
+    headers: &HeaderMap,
+) -> Response {
     let Some(resource) = resolve::resolve(state, owner_id, &segments).await else {
         return plain(StatusCode::NOT_FOUND, "Not found");
     };
-    let depth = headers.get("Depth").and_then(|value| value.to_str().ok()).unwrap_or("1");
+    let depth = headers
+        .get("Depth")
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or("1");
     let mut entries = vec![entry_for(state, &segments, resource.clone()).await];
     if depth != "0" && resource.is_collection() {
         for child in resolve::children(state, owner_id, &resource).await {
@@ -80,7 +118,15 @@ async fn get(state: &AppState, owner_id: &str, segments: Vec<String>, head: bool
         Ok(data) => {
             let length = data.len().to_string();
             let body = if head { Vec::new() } else { data };
-            (StatusCode::OK, [(header::CONTENT_TYPE, xml::content_type(&resource)), (header::CONTENT_LENGTH, length)], body).into_response()
+            (
+                StatusCode::OK,
+                [
+                    (header::CONTENT_TYPE, xml::content_type(&resource)),
+                    (header::CONTENT_LENGTH, length),
+                ],
+                body,
+            )
+                .into_response()
         }
         Err(error) => error_response(error),
     }
@@ -93,10 +139,22 @@ fn folder_id_of(resource: &Resource) -> Option<Option<String>> {
     }
 }
 
-async fn parent_folder(state: &AppState, owner_id: &str, segments: &[String]) -> Result<(Option<String>, String), Response> {
-    let (name, parent) = segments.split_last().ok_or_else(|| plain(StatusCode::METHOD_NOT_ALLOWED, "Not allowed on the drive itself"))?;
-    let parent = resolve::resolve(state, owner_id, parent).await.ok_or_else(|| plain(StatusCode::CONFLICT, "The parent folder does not exist"))?;
-    let folder_id = folder_id_of(&parent).ok_or_else(|| plain(StatusCode::FORBIDDEN, "Projects are read-only over WebDAV"))?;
+async fn parent_folder(
+    state: &AppState,
+    owner_id: &str,
+    segments: &[String],
+) -> Result<(Option<String>, String), Response> {
+    let (name, parent) = segments.split_last().ok_or_else(|| {
+        plain(
+            StatusCode::METHOD_NOT_ALLOWED,
+            "Not allowed on the drive itself",
+        )
+    })?;
+    let parent = resolve::resolve(state, owner_id, parent)
+        .await
+        .ok_or_else(|| plain(StatusCode::CONFLICT, "The parent folder does not exist"))?;
+    let folder_id = folder_id_of(&parent)
+        .ok_or_else(|| plain(StatusCode::FORBIDDEN, "Projects are read-only over WebDAV"))?;
     Ok((folder_id, name.clone()))
 }
 
@@ -132,7 +190,10 @@ async fn mkcol(state: &AppState, owner_id: &str, segments: Vec<String>) -> Respo
 }
 
 async fn delete(state: &AppState, owner_id: &str, segments: Vec<String>) -> Response {
-    let Some(resource) = resolve::resolve(state, owner_id, &segments).await.filter(|_| !segments.is_empty()) else {
+    let Some(resource) = resolve::resolve(state, owner_id, &segments)
+        .await
+        .filter(|_| !segments.is_empty())
+    else {
         return plain(StatusCode::NOT_FOUND, "Not found");
     };
     match content::delete(state, owner_id, &resource).await {
@@ -141,16 +202,37 @@ async fn delete(state: &AppState, owner_id: &str, segments: Vec<String>) -> Resp
     }
 }
 
-async fn move_item(state: &AppState, owner_id: &str, segments: Vec<String>, headers: &HeaderMap) -> Response {
-    let Some(resource) = resolve::resolve(state, owner_id, &segments).await.filter(|_| !segments.is_empty()) else {
+async fn move_item(
+    state: &AppState,
+    owner_id: &str,
+    segments: Vec<String>,
+    headers: &HeaderMap,
+) -> Response {
+    let Some(resource) = resolve::resolve(state, owner_id, &segments)
+        .await
+        .filter(|_| !segments.is_empty())
+    else {
         return plain(StatusCode::NOT_FOUND, "Not found");
     };
-    let Some(destination) = headers.get("Destination").and_then(|value| value.to_str().ok()) else {
+    let Some(destination) = headers
+        .get("Destination")
+        .and_then(|value| value.to_str().ok())
+    else {
         return plain(StatusCode::BAD_REQUEST, "Missing Destination");
     };
-    let destination_path = destination.split_once("://").map(|(_, rest)| rest.split_once('/').map(|(_, path)| format!("/{path}")).unwrap_or_default()).unwrap_or_else(|| destination.to_string());
+    let destination_path = destination
+        .split_once("://")
+        .map(|(_, rest)| {
+            rest.split_once('/')
+                .map(|(_, path)| format!("/{path}"))
+                .unwrap_or_default()
+        })
+        .unwrap_or_else(|| destination.to_string());
     let target_segments = segments_of(&destination_path);
-    let overwrite = headers.get("Overwrite").and_then(|value| value.to_str().ok()) != Some("F");
+    let overwrite = headers
+        .get("Overwrite")
+        .and_then(|value| value.to_str().ok())
+        != Some("F");
     if let Some(existing) = resolve::resolve(state, owner_id, &target_segments).await {
         if !overwrite {
             return plain(StatusCode::PRECONDITION_FAILED, "The destination exists");
@@ -171,26 +253,49 @@ async fn move_item(state: &AppState, owner_id: &str, segments: Vec<String>, head
 
 fn lock(segments: &[String]) -> Response {
     let token = format!("opaquelocktoken:{}", uuid::Uuid::new_v4());
-    let mut response = xml_response(StatusCode::OK, xml::lock_response(&token, &href_for(segments, false)));
+    let mut response = xml_response(
+        StatusCode::OK,
+        xml::lock_response(&token, &href_for(segments, false)),
+    );
     if let Ok(value) = HeaderValue::from_str(&format!("<{token}>")) {
         response.headers_mut().insert("Lock-Token", value);
     }
     response
 }
 
-pub async fn handle(State(state): State<AppState>, client: ClientInfo, method: Method, OriginalUri(uri): OriginalUri, headers: HeaderMap, body: Bytes) -> Response {
+pub async fn handle(
+    State(state): State<AppState>,
+    client: ClientInfo,
+    method: Method,
+    OriginalUri(uri): OriginalUri,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
     if method == Method::OPTIONS {
-        return (StatusCode::OK, [("DAV", "1, 2"), ("Allow", ALLOWED), ("MS-Author-Via", "DAV")]).into_response();
+        return (
+            StatusCode::OK,
+            [
+                ("DAV", "1, 2"),
+                ("Allow", ALLOWED),
+                ("MS-Author-Via", "DAV"),
+            ],
+        )
+            .into_response();
     }
     let owner_id = match app_passwords::authenticate(&state, &headers, &client).await {
         Ok(user_id) => user_id,
-        Err((StatusCode::TOO_MANY_REQUESTS, message)) => return plain(StatusCode::TOO_MANY_REQUESTS, &message),
+        Err((StatusCode::TOO_MANY_REQUESTS, message)) => {
+            return plain(StatusCode::TOO_MANY_REQUESTS, &message);
+        }
         Err(_) => return unauthorized(),
     };
     let segments = segments_of(uri.path());
     match method.as_str() {
         "PROPFIND" => propfind(&state, &owner_id, segments, &headers).await,
-        "PROPPATCH" => xml_response(StatusCode::MULTI_STATUS, xml::empty_proppatch(&href_for(&segments, false))),
+        "PROPPATCH" => xml_response(
+            StatusCode::MULTI_STATUS,
+            xml::empty_proppatch(&href_for(&segments, false)),
+        ),
         "GET" => get(&state, &owner_id, segments, false).await,
         "HEAD" => get(&state, &owner_id, segments, true).await,
         "PUT" => put(&state, &owner_id, segments, body).await,

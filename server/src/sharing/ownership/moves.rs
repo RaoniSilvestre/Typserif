@@ -2,8 +2,8 @@ use axum::http::StatusCode;
 use sqlx::{Any, Transaction};
 use uuid::Uuid;
 
-use crate::{sharing::members::ShareKind, AppState};
 use crate::db::{sql, sql_owned};
+use crate::{AppState, sharing::members::ShareKind};
 
 type ApiError = (StatusCode, String);
 
@@ -11,7 +11,11 @@ fn internal_error(error: sqlx::Error) -> ApiError {
     crate::http::server_errors::hidden(error)
 }
 
-async fn single_size(state: &AppState, statement: &'static str, binds: &[&str]) -> Result<i64, ApiError> {
+async fn single_size(
+    state: &AppState,
+    statement: &'static str,
+    binds: &[&str],
+) -> Result<i64, ApiError> {
     let mut query = sqlx::query_as::<_, (i64,)>(sql(statement));
     for value in binds {
         query = query.bind(value.to_string());
@@ -20,7 +24,11 @@ async fn single_size(state: &AppState, statement: &'static str, binds: &[&str]) 
     Ok(size)
 }
 
-pub async fn folder_tree(state: &AppState, folder_id: &str, owner_id: &str) -> Result<Vec<String>, ApiError> {
+pub async fn folder_tree(
+    state: &AppState,
+    folder_id: &str,
+    owner_id: &str,
+) -> Result<Vec<String>, ApiError> {
     let rows = sqlx::query_as::<_, (String,)>(
         sql("WITH RECURSIVE tree(id, owner_id) AS ( \
              SELECT id, owner_id FROM folders WHERE id = $1 AND owner_id = $2 \
@@ -35,7 +43,12 @@ pub async fn folder_tree(state: &AppState, folder_id: &str, owner_id: &str) -> R
     Ok(rows.into_iter().map(|(id,)| id).collect())
 }
 
-pub async fn item_size(state: &AppState, kind: ShareKind, item_id: &str, owner_id: &str) -> Result<i64, ApiError> {
+pub async fn item_size(
+    state: &AppState,
+    kind: ShareKind,
+    item_id: &str,
+    owner_id: &str,
+) -> Result<i64, ApiError> {
     match kind {
         ShareKind::Document => {
             let document = single_size(
@@ -90,12 +103,19 @@ pub async fn item_size(state: &AppState, kind: ShareKind, item_id: &str, owner_i
     }
 }
 
-async fn run(transaction: &mut Transaction<'static, Any>, statement: &'static str, binds: &[&str]) -> Result<(), ApiError> {
+async fn run(
+    transaction: &mut Transaction<'static, Any>,
+    statement: &'static str,
+    binds: &[&str],
+) -> Result<(), ApiError> {
     let mut query = sqlx::query(sql(statement));
     for value in binds {
         query = query.bind(value.to_string());
     }
-    query.execute(&mut **transaction).await.map_err(internal_error)?;
+    query
+        .execute(&mut **transaction)
+        .await
+        .map_err(internal_error)?;
     Ok(())
 }
 
@@ -150,12 +170,19 @@ async fn copy_file(
     .await
 }
 
-async fn file_ids(transaction: &mut Transaction<'static, Any>, statement: &'static str, binds: &[&str]) -> Result<Vec<String>, ApiError> {
+async fn file_ids(
+    transaction: &mut Transaction<'static, Any>,
+    statement: &'static str,
+    binds: &[&str],
+) -> Result<Vec<String>, ApiError> {
     let mut query = sqlx::query_as::<_, (String,)>(sql(statement));
     for value in binds {
         query = query.bind(value.to_string());
     }
-    let rows = query.fetch_all(&mut **transaction).await.map_err(internal_error)?;
+    let rows = query
+        .fetch_all(&mut **transaction)
+        .await
+        .map_err(internal_error)?;
     Ok(rows.into_iter().map(|(id,)| id).collect())
 }
 
@@ -180,11 +207,21 @@ async fn move_document(
     )
     .await?;
 
-    run(transaction, "UPDATE documents SET owner_id = $1, folder_id = NULL WHERE id = $2", &[new_owner_id, document_id]).await?;
+    run(
+        transaction,
+        "UPDATE documents SET owner_id = $1, folder_id = NULL WHERE id = $2",
+        &[new_owner_id, document_id],
+    )
+    .await?;
 
     for file_id in &attached_and_used_elsewhere {
         copy_file(transaction, file_id, new_owner_id, document_id).await?;
-        run(transaction, "UPDATE files SET document_id = NULL WHERE id = $1", &[file_id.as_str()]).await?;
+        run(
+            transaction,
+            "UPDATE files SET document_id = NULL WHERE id = $1",
+            &[file_id.as_str()],
+        )
+        .await?;
     }
     run(
         transaction,
@@ -195,7 +232,12 @@ async fn move_document(
     for file_id in &linked_only {
         copy_file(transaction, file_id, new_owner_id, document_id).await?;
     }
-    run(transaction, "DELETE FROM document_shared_files WHERE document_id = $1", &[document_id]).await
+    run(
+        transaction,
+        "DELETE FROM document_shared_files WHERE document_id = $1",
+        &[document_id],
+    )
+    .await
 }
 
 async fn move_folder(
@@ -207,13 +249,43 @@ async fn move_folder(
 ) -> Result<(), ApiError> {
     for tree_folder_id in tree {
         let binds = [new_owner_id, tree_folder_id.as_str(), previous_owner_id];
-        run(transaction, "UPDATE documents SET owner_id = $1 WHERE folder_id = $2 AND owner_id = $3", &binds).await?;
-        run(transaction, "UPDATE projects SET owner_id = $1 WHERE folder_id = $2 AND owner_id = $3", &binds).await?;
-        run(transaction, "UPDATE files SET owner_id = $1 WHERE folder_id = $2 AND owner_id = $3", &binds).await?;
-        run(transaction, "UPDATE folders SET owner_id = $1 WHERE id = $2 AND owner_id = $3", &binds).await?;
-        run(transaction, "DELETE FROM folder_collaborators WHERE folder_id = $1 AND user_id = $2", &[tree_folder_id.as_str(), new_owner_id]).await?;
+        run(
+            transaction,
+            "UPDATE documents SET owner_id = $1 WHERE folder_id = $2 AND owner_id = $3",
+            &binds,
+        )
+        .await?;
+        run(
+            transaction,
+            "UPDATE projects SET owner_id = $1 WHERE folder_id = $2 AND owner_id = $3",
+            &binds,
+        )
+        .await?;
+        run(
+            transaction,
+            "UPDATE files SET owner_id = $1 WHERE folder_id = $2 AND owner_id = $3",
+            &binds,
+        )
+        .await?;
+        run(
+            transaction,
+            "UPDATE folders SET owner_id = $1 WHERE id = $2 AND owner_id = $3",
+            &binds,
+        )
+        .await?;
+        run(
+            transaction,
+            "DELETE FROM folder_collaborators WHERE folder_id = $1 AND user_id = $2",
+            &[tree_folder_id.as_str(), new_owner_id],
+        )
+        .await?;
     }
-    run(transaction, "UPDATE folders SET parent_id = NULL WHERE id = $1", &[folder_id]).await
+    run(
+        transaction,
+        "UPDATE folders SET parent_id = NULL WHERE id = $1",
+        &[folder_id],
+    )
+    .await
 }
 
 pub async fn transfer_item(
@@ -240,17 +312,43 @@ pub async fn transfer_item(
     .await
     .map_err(internal_error)?;
     if claimed.rows_affected() == 0 {
-        return Err((StatusCode::CONFLICT, "This transfer is no longer available".to_string()));
+        return Err((
+            StatusCode::CONFLICT,
+            "This transfer is no longer available".to_string(),
+        ));
     }
 
     match kind {
-        ShareKind::Document => move_document(&mut transaction, item_id, previous_owner_id, new_owner_id).await?,
-        ShareKind::Project => {
-            run(&mut transaction, "UPDATE projects SET owner_id = $1, folder_id = NULL WHERE id = $2", &[new_owner_id, item_id]).await?
+        ShareKind::Document => {
+            move_document(&mut transaction, item_id, previous_owner_id, new_owner_id).await?
         }
-        ShareKind::Folder => move_folder(&mut transaction, item_id, &tree, previous_owner_id, new_owner_id).await?,
+        ShareKind::Project => {
+            run(
+                &mut transaction,
+                "UPDATE projects SET owner_id = $1, folder_id = NULL WHERE id = $2",
+                &[new_owner_id, item_id],
+            )
+            .await?
+        }
+        ShareKind::Folder => {
+            move_folder(
+                &mut transaction,
+                item_id,
+                &tree,
+                previous_owner_id,
+                new_owner_id,
+            )
+            .await?
+        }
     }
-    swap_membership(&mut transaction, kind, item_id, previous_owner_id, new_owner_id).await?;
+    swap_membership(
+        &mut transaction,
+        kind,
+        item_id,
+        previous_owner_id,
+        new_owner_id,
+    )
+    .await?;
 
     transaction.commit().await.map_err(internal_error)
 }

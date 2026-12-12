@@ -1,14 +1,14 @@
+use axum::Json;
 use axum::extract::State;
 use axum::http::HeaderMap;
 use axum::response::{IntoResponse, Response};
-use axum::Json;
 use serde::Serialize;
 
 use super::documents::DocumentSummary;
 use super::projects::ProjectSummary;
-use crate::api::authentication::{authenticate, ApiScope};
-use crate::drive::stars::starred_items;
 use crate::AppState;
+use crate::api::authentication::{ApiScope, authenticate};
+use crate::drive::stars::starred_items;
 
 #[derive(Serialize)]
 pub struct StarredSummary {
@@ -16,9 +16,14 @@ pub struct StarredSummary {
     pub projects: Vec<ProjectSummary>,
 }
 
-pub async fn list_starred(State(state): State<AppState>, headers: HeaderMap) -> Result<Json<StarredSummary>, Response> {
+pub async fn list_starred(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<Json<StarredSummary>, Response> {
     let caller = authenticate(&state, &headers, ApiScope::Read).await?;
-    let starred = starred_items(&state, &caller.user_id).await.map_err(IntoResponse::into_response)?;
+    let starred = starred_items(&state, &caller.user_id)
+        .await
+        .map_err(IntoResponse::into_response)?;
 
     let documents = starred
         .documents
@@ -44,5 +49,8 @@ pub async fn list_starred(State(state): State<AppState>, headers: HeaderMap) -> 
         })
         .collect();
 
-    Ok(Json(StarredSummary { documents, projects }))
+    Ok(Json(StarredSummary {
+        documents,
+        projects,
+    }))
 }

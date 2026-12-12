@@ -16,7 +16,14 @@ struct Bucket {
 
 impl Bucket {
     fn empty(minute: i64) -> Self {
-        Bucket { minute, count: 0, failures: 0, total_ms: 0.0, max_ms: 0.0, bins: [0; BIN_COUNT] }
+        Bucket {
+            minute,
+            count: 0,
+            failures: 0,
+            total_ms: 0.0,
+            max_ms: 0.0,
+            bins: [0; BIN_COUNT],
+        }
     }
 
     fn add(&mut self, other: &Bucket) {
@@ -87,7 +94,9 @@ pub struct Timeline {
 
 impl Timeline {
     pub fn new() -> Self {
-        Timeline { buckets: vec![Bucket::empty(-1); MINUTES_KEPT] }
+        Timeline {
+            buckets: vec![Bucket::empty(-1); MINUTES_KEPT],
+        }
     }
 
     pub fn record(&mut self, minute: i64, duration_ms: f64, failed: bool) {
@@ -108,7 +117,12 @@ impl Timeline {
         (bucket.minute == minute).then_some(bucket)
     }
 
-    pub fn summarize(&self, now_minute: i64, window_minutes: i64, minutes_per_point: i64) -> TimelineSummary {
+    pub fn summarize(
+        &self,
+        now_minute: i64,
+        window_minutes: i64,
+        minutes_per_point: i64,
+    ) -> TimelineSummary {
         let window_minutes = window_minutes.clamp(1, MINUTES_KEPT as i64);
         let minutes_per_point = minutes_per_point.max(1);
         let point_count = (window_minutes + minutes_per_point - 1) / minutes_per_point;

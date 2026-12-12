@@ -6,13 +6,19 @@ const REPLACED_NAMESPACES: &[&str] = &["preview", "local", "typstdrive"];
 fn with_own_import(source: &str, package: &PackageImport) -> String {
     let replacement = format!("\"@{}", package.key());
     let mut text = source.to_string();
-    for namespace in REPLACED_NAMESPACES.iter().copied().chain([package.namespace.as_str()]) {
+    for namespace in REPLACED_NAMESPACES
+        .iter()
+        .copied()
+        .chain([package.namespace.as_str()])
+    {
         let start = format!("\"@{namespace}/{}:", package.name);
         let mut parts = text.split(start.as_str());
         let mut rewritten = parts.next().unwrap_or_default().to_string();
         for part in parts {
             rewritten.push_str(&replacement);
-            rewritten.push_str(part.trim_start_matches(|character: char| character.is_ascii_digit() || character == '.'));
+            rewritten.push_str(part.trim_start_matches(|character: char| {
+                character.is_ascii_digit() || character == '.'
+            }));
         }
         text = rewritten;
     }

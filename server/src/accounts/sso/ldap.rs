@@ -1,11 +1,11 @@
 use std::sync::OnceLock;
 use std::time::Duration;
 
-use ldap3::{ldap_escape, LdapConnAsync, LdapConnSettings, Scope, SearchEntry};
+use ldap3::{LdapConnAsync, LdapConnSettings, Scope, SearchEntry, ldap_escape};
 
-use super::{env_flag, env_value, linking, ExternalProfile, ProviderConfig, ProviderKind};
-use crate::accounts::auth_settings::AuthSettings;
+use super::{ExternalProfile, ProviderConfig, ProviderKind, env_flag, env_value, linking};
 use crate::AppState;
+use crate::accounts::auth_settings::AuthSettings;
 
 pub const LDAP_PROVIDER_ID: &str = "ldap";
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
@@ -35,11 +35,14 @@ fn load_config() -> Option<LdapConfig> {
     };
     let user_filter = env_value("LDAP_USER_FILTER").unwrap_or_else(|| DEFAULT_FILTER.to_string());
     if !user_filter.contains(LOGIN_PLACEHOLDER) {
-        tracing::warn!("LDAP: LDAP_USER_FILTER must contain {LOGIN_PLACEHOLDER}, so LDAP sign-in is off");
+        tracing::warn!(
+            "LDAP: LDAP_USER_FILTER must contain {LOGIN_PLACEHOLDER}, so LDAP sign-in is off"
+        );
         return None;
     }
     let name = env_value("LDAP_NAME").unwrap_or_else(|| "Directory".to_string());
-    let trust_email = env_value("LDAP_TRUST_EMAIL").is_none_or(|value| !(value.eq_ignore_ascii_case("false") || value == "0"));
+    let trust_email = env_value("LDAP_TRUST_EMAIL")
+        .is_none_or(|value| !(value.eq_ignore_ascii_case("false") || value == "0"));
     Some(LdapConfig {
         url,
         start_tls: env_flag("LDAP_STARTTLS"),
@@ -49,7 +52,8 @@ fn load_config() -> Option<LdapConfig> {
         user_filter,
         id_attribute: env_value("LDAP_ID_ATTRIBUTE").unwrap_or_else(|| "entryUUID".to_string()),
         email_attribute: env_value("LDAP_EMAIL_ATTRIBUTE").unwrap_or_else(|| "mail".to_string()),
-        username_attribute: env_value("LDAP_USERNAME_ATTRIBUTE").unwrap_or_else(|| "uid".to_string()),
+        username_attribute: env_value("LDAP_USERNAME_ATTRIBUTE")
+            .unwrap_or_else(|| "uid".to_string()),
         name_attribute: env_value("LDAP_NAME_ATTRIBUTE").unwrap_or_else(|| "cn".to_string()),
         trust_email,
         provider: ProviderConfig {
@@ -85,9 +89,17 @@ fn first_value(entry: &SearchEntry, attribute: &str) -> Option<String> {
         .filter(|value| !value.is_empty())
 }
 
-async fn find_and_verify(config: &LdapConfig, login: &str, password: &str) -> Result<Option<ExternalProfile>, String> {
-    let settings = LdapConnSettings::new().set_conn_timeout(CONNECT_TIMEOUT).set_starttls(config.start_tls);
-    let (connection, mut ldap) = LdapConnAsync::with_settings(settings, &config.url).await.map_err(|error| error.to_string())?;
+async fn find_and_verify(
+    config: &LdapConfig,
+    login: &str,
+    password: &str,
+) -> Result<Option<ExternalProfile>, String> {
+    let settings = LdapConnSettings::new()
+        .set_conn_timeout(CONNECT_TIMEOUT)
+        .set_starttls(config.start_tls);
+    let (connection, mut ldap) = LdapConnAsync::with_settings(settings, &config.url)
+        .await
+        .map_err(|error| error.to_string())?;
     ldap3::drive!(connection);
 
     if let (Some(bind_dn), Some(bind_password)) = (&config.bind_dn, &config.bind_password) {
@@ -97,7 +109,9 @@ async fn find_and_verify(config: &LdapConfig, login: &str, password: &str) -> Re
             .map_err(|error| format!("the service account could not sign in: {error}"))?;
     }
 
-    let filter = config.user_filter.replace(LOGIN_PLACEHOLDER, &ldap_escape(login));
+    let filter = config
+        .user_filter
+        .replace(LOGIN_PLACEHOLDER, &ldap_escape(login));
     let attributes = vec![
         config.id_attribute.as_str(),
         config.email_attribute.as_str(),
@@ -116,7 +130,11 @@ async fn find_and_verify(config: &LdapConfig, login: &str, password: &str) -> Re
     }
     let entry = SearchEntry::construct(entries.into_iter().next().expect("one entry"));
 
-    let password_matches = ldap.simple_bind(&entry.dn, password).await.and_then(|result| result.success()).is_ok();
+    let password_matches = ldap
+        .simple_bind(&entry.dn, password)
+        .await
+        .and_then(|result| result.success())
+        .is_ok();
     let _ = ldap.unbind().await;
     if !password_matches {
         return Ok(None);
@@ -133,11 +151,19 @@ async fn find_and_verify(config: &LdapConfig, login: &str, password: &str) -> Re
     }))
 }
 
-pub async fn sign_in(state: &AppState, settings: &AuthSettings, login: &str, password: &str) -> Result<Option<String>, String> {
+pub async fn sign_in(
+    state: &AppState,
+    settings: &AuthSettings,
+    login: &str,
+    password: &str,
+) -> Result<Option<String>, String> {
     let Some(config) = config() else {
         return Ok(None);
     };
-    if login.trim().is_empty() || password.is_empty() || !settings.provider_enabled(LDAP_PROVIDER_ID) {
+    if login.trim().is_empty()
+        || password.is_empty()
+        || !settings.provider_enabled(LDAP_PROVIDER_ID)
+    {
         return Ok(None);
     }
     let profile = match find_and_verify(config, login.trim(), password).await {
@@ -148,5 +174,7 @@ pub async fn sign_in(state: &AppState, settings: &AuthSettings, login: &str, pas
             return Ok(None);
         }
     };
-    linking::resolve_account(state, &config.provider, &profile, settings).await.map(Some)
+    linking::resolve_account(state, &config.provider, &profile, settings)
+        .await
+        .map(Some)
 }

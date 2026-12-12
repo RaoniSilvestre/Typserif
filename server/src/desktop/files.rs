@@ -1,5 +1,5 @@
-use super::*;
 use super::documents::FolderQuery;
+use super::*;
 use crate::db::sql;
 
 #[derive(Serialize)]
@@ -19,21 +19,25 @@ pub async fn list_account_files(
     let user_id = readable_space(&state, &headers).await?;
 
     let rows = match &query.folder_id {
-        Some(folder_id) => sqlx::query_as::<_, (String, String, String, Option<String>, String)>(
-            sql("SELECT id, name, mime_type, folder_id, created_at FROM files \
-             WHERE owner_id = $1 AND folder_id = $2 AND deleted_at IS NULL ORDER BY name ASC"),
-        )
-        .bind(&user_id)
-        .bind(folder_id)
-        .fetch_all(&state.db)
-        .await,
-        None => sqlx::query_as::<_, (String, String, String, Option<String>, String)>(
-            sql("SELECT id, name, mime_type, folder_id, created_at FROM files \
-             WHERE owner_id = $1 AND folder_id IS NULL AND deleted_at IS NULL ORDER BY name ASC"),
-        )
-        .bind(&user_id)
-        .fetch_all(&state.db)
-        .await,
+        Some(folder_id) => {
+            sqlx::query_as::<_, (String, String, String, Option<String>, String)>(sql(
+                "SELECT id, name, mime_type, folder_id, created_at FROM files \
+             WHERE owner_id = $1 AND folder_id = $2 AND deleted_at IS NULL ORDER BY name ASC",
+            ))
+            .bind(&user_id)
+            .bind(folder_id)
+            .fetch_all(&state.db)
+            .await
+        }
+        None => {
+            sqlx::query_as::<_, (String, String, String, Option<String>, String)>(sql(
+                "SELECT id, name, mime_type, folder_id, created_at FROM files \
+             WHERE owner_id = $1 AND folder_id IS NULL AND deleted_at IS NULL ORDER BY name ASC",
+            ))
+            .bind(&user_id)
+            .fetch_all(&state.db)
+            .await
+        }
     }
     .map_err(crate::http::server_errors::hidden)?;
 
@@ -103,10 +107,10 @@ pub async fn upload_account_file(
     .map_err(crate::http::server_errors::hidden)?;
 
     let row = sqlx::query_as::<_, (String,)>(sql("SELECT created_at FROM files WHERE id = $1"))
-    .bind(&file_id)
-    .fetch_one(&state.db)
-    .await
-    .map_err(crate::http::server_errors::hidden)?;
+        .bind(&file_id)
+        .fetch_one(&state.db)
+        .await
+        .map_err(crate::http::server_errors::hidden)?;
 
     notify_devices(&state, &user_id, DeviceEvent::structure()).await;
 
@@ -136,7 +140,9 @@ pub async fn rename_account_file(
         return Err((StatusCode::BAD_REQUEST, "Name cannot be empty".to_string()));
     }
 
-    sqlx::query(sql("UPDATE files SET name = $1 WHERE id = $2 AND owner_id = $3"))
+    sqlx::query(sql(
+        "UPDATE files SET name = $1 WHERE id = $2 AND owner_id = $3",
+    ))
     .bind(payload.name.trim())
     .bind(&id)
     .bind(&user_id)
@@ -180,7 +186,9 @@ pub async fn move_account_file(
         owned_folder(&state, folder_id, &user_id).await?;
     }
 
-    sqlx::query(sql("UPDATE files SET folder_id = $1 WHERE id = $2 AND owner_id = $3"))
+    sqlx::query(sql(
+        "UPDATE files SET folder_id = $1 WHERE id = $2 AND owner_id = $3",
+    ))
     .bind(&payload.folder_id)
     .bind(&id)
     .bind(&user_id)
@@ -250,7 +258,14 @@ pub async fn delete_account_file(
 ) -> Result<StatusCode, (StatusCode, String)> {
     let user_id = writable_space(&state, &headers).await?;
 
-    crate::trash::move_to_trash(&state, crate::trash::TrashKind::File, &id, &user_id, &user_id).await?;
+    crate::trash::move_to_trash(
+        &state,
+        crate::trash::TrashKind::File,
+        &id,
+        &user_id,
+        &user_id,
+    )
+    .await?;
 
     notify_devices(&state, &user_id, DeviceEvent::structure()).await;
 

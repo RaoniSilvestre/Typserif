@@ -5,7 +5,9 @@ const NEW_FILE_NAME: &str = "typserif.db";
 const COMPANION_SUFFIXES: &[&str] = &["", "-wal", "-shm", "-journal"];
 
 fn sqlite_path(database_url: &str) -> Option<PathBuf> {
-    let rest = database_url.strip_prefix("sqlite://").or_else(|| database_url.strip_prefix("sqlite:"))?;
+    let rest = database_url
+        .strip_prefix("sqlite://")
+        .or_else(|| database_url.strip_prefix("sqlite:"))?;
     let path = rest.split('?').next()?;
     if path.is_empty() || path == ":memory:" {
         return None;
@@ -41,7 +43,11 @@ pub fn move_old_database(database_url: &str) {
         let to = with_suffix(&new_path, suffix);
         match std::fs::rename(&from, &to) {
             Ok(()) => tracing::info!("Moved {} to {}", from.display(), to.display()),
-            Err(error) => panic!("Could not move {} to {}: {error}", from.display(), to.display()),
+            Err(error) => panic!(
+                "Could not move {} to {}: {error}",
+                from.display(),
+                to.display()
+            ),
         }
     }
 }
@@ -52,15 +58,24 @@ mod tests {
 
     #[test]
     fn reads_the_path_from_sqlite_urls() {
-        assert_eq!(sqlite_path("sqlite:///data/typserif.db?mode=rwc"), Some(PathBuf::from("/data/typserif.db")));
-        assert_eq!(sqlite_path("sqlite:typserif.db"), Some(PathBuf::from("typserif.db")));
+        assert_eq!(
+            sqlite_path("sqlite:///data/typserif.db?mode=rwc"),
+            Some(PathBuf::from("/data/typserif.db"))
+        );
+        assert_eq!(
+            sqlite_path("sqlite:typserif.db"),
+            Some(PathBuf::from("typserif.db"))
+        );
         assert_eq!(sqlite_path("sqlite::memory:"), None);
         assert_eq!(sqlite_path("postgres://localhost/typserif"), None);
     }
 
     #[test]
     fn only_moves_into_the_new_file_name() {
-        assert_eq!(old_path_for(Path::new("/data/typserif.db")), Some(PathBuf::from("/data/typstdrive.db")));
+        assert_eq!(
+            old_path_for(Path::new("/data/typserif.db")),
+            Some(PathBuf::from("/data/typstdrive.db"))
+        );
         assert_eq!(old_path_for(Path::new("/data/other.db")), None);
     }
 
@@ -71,10 +86,16 @@ mod tests {
         std::fs::write(folder.join("typstdrive.db"), b"main").unwrap();
         std::fs::write(folder.join("typstdrive.db-wal"), b"wal").unwrap();
 
-        move_old_database(&format!("sqlite://{}/typserif.db?mode=rwc", folder.display()));
+        move_old_database(&format!(
+            "sqlite://{}/typserif.db?mode=rwc",
+            folder.display()
+        ));
 
         assert_eq!(std::fs::read(folder.join("typserif.db")).unwrap(), b"main");
-        assert_eq!(std::fs::read(folder.join("typserif.db-wal")).unwrap(), b"wal");
+        assert_eq!(
+            std::fs::read(folder.join("typserif.db-wal")).unwrap(),
+            b"wal"
+        );
         assert!(!folder.join("typstdrive.db").exists());
         std::fs::remove_dir_all(&folder).unwrap();
     }

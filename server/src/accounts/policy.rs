@@ -1,10 +1,10 @@
-use axum::{extract::State, http::StatusCode, Json};
+use axum::{Json, extract::State, http::StatusCode};
 use axum_extra::extract::cookie::SignedCookieJar;
 use serde::{Deserialize, Serialize};
 
-use crate::admin::users::require_admin;
-use crate::admin::site_settings::{load_settings, save_settings};
 use crate::AppState;
+use crate::admin::site_settings::{load_settings, save_settings};
+use crate::admin::users::require_admin;
 
 const REGISTRATION_KEY: &str = "accounts.registration_enabled";
 const DOMAINS_KEY: &str = "accounts.allowed_email_domains";
@@ -26,13 +26,19 @@ impl AccountPolicy {
         if self.allowed_email_domains.is_empty() {
             return Ok(());
         }
-        let domain = email.rsplit_once('@').map(|(_, domain)| domain.trim().to_lowercase()).unwrap_or_default();
+        let domain = email
+            .rsplit_once('@')
+            .map(|(_, domain)| domain.trim().to_lowercase())
+            .unwrap_or_default();
         if self.allowed_email_domains.contains(&domain) {
             Ok(())
         } else {
             Err((
                 StatusCode::FORBIDDEN,
-                format!("Only email addresses from {} can be used", self.allowed_email_domains.join(", ")),
+                format!(
+                    "Only email addresses from {} can be used",
+                    self.allowed_email_domains.join(", ")
+                ),
             ))
         }
     }
@@ -51,13 +57,20 @@ fn normalize_domains(domains: &[String]) -> Vec<String> {
 
 pub async fn load_policy(state: &AppState) -> AccountPolicy {
     let settings = load_settings(state, "accounts.").await;
-    let flag = |key: &str, fallback: bool| settings.get(key).map(|value| value == "true").unwrap_or(fallback);
+    let flag = |key: &str, fallback: bool| {
+        settings
+            .get(key)
+            .map(|value| value == "true")
+            .unwrap_or(fallback)
+    };
 
     AccountPolicy {
         registration_enabled: flag(REGISTRATION_KEY, true),
         allowed_email_domains: settings
             .get(DOMAINS_KEY)
-            .map(|value| normalize_domains(&value.split(',').map(str::to_string).collect::<Vec<_>>()))
+            .map(|value| {
+                normalize_domains(&value.split(',').map(str::to_string).collect::<Vec<_>>())
+            })
             .unwrap_or_default(),
         allow_username_change: flag(USERNAME_CHANGE_KEY, true),
         allow_email_change: flag(EMAIL_CHANGE_KEY, true),
@@ -85,21 +98,42 @@ pub async fn update_policy(
     let admin_id = require_admin(&state, &jar).await?;
 
     let domains = normalize_domains(&payload.allowed_email_domains);
-    if let Some(invalid) = domains.iter().find(|domain| !domain.contains('.') || domain.contains(char::is_whitespace)) {
-        return Err((StatusCode::BAD_REQUEST, format!("'{invalid}' is not a valid email domain")));
+    if let Some(invalid) = domains
+        .iter()
+        .find(|domain| !domain.contains('.') || domain.contains(char::is_whitespace))
+    {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            format!("'{invalid}' is not a valid email domain"),
+        ));
     }
 
     let entries = [
         (REGISTRATION_KEY, payload.registration_enabled.to_string()),
         (DOMAINS_KEY, domains.join(",")),
-        (USERNAME_CHANGE_KEY, payload.allow_username_change.to_string()),
+        (
+            USERNAME_CHANGE_KEY,
+            payload.allow_username_change.to_string(),
+        ),
         (EMAIL_CHANGE_KEY, payload.allow_email_change.to_string()),
     ];
     save_settings(&state, &entries)
         .await
         .map_err(crate::http::server_errors::hidden)?;
 
-    crate::admin::audit::record(&state, &admin_id, &client, "settings.accounts", "", &format!("registration {}, email domains [{}]", payload.registration_enabled, domains.join(", "))).await;
+    crate::admin::audit::record(
+        &state,
+        &admin_id,
+        &client,
+        "settings.accounts",
+        "",
+        &format!(
+            "registration {}, email domains [{}]",
+            payload.registration_enabled,
+            domains.join(", ")
+        ),
+    )
+    .await;
 
     Ok(Json(load_policy(&state).await))
 }

@@ -52,15 +52,21 @@ pub fn fingerprint(input: &ProjectInput) -> String {
 }
 
 pub fn compile_lock(link_id: &str) -> std::sync::Arc<tokio::sync::Mutex<()>> {
-    static LOCKS: OnceLock<Mutex<HashMap<String, std::sync::Arc<tokio::sync::Mutex<()>>>>> = OnceLock::new();
-    let mut locks = LOCKS.get_or_init(|| Mutex::new(HashMap::new())).lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    static LOCKS: OnceLock<Mutex<HashMap<String, std::sync::Arc<tokio::sync::Mutex<()>>>>> =
+        OnceLock::new();
+    let mut locks = LOCKS
+        .get_or_init(|| Mutex::new(HashMap::new()))
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     locks.retain(|_, lock| std::sync::Arc::strong_count(lock) > 1);
     locks.entry(link_id.to_string()).or_default().clone()
 }
 
 pub fn latest(link_id: &str) -> Option<(String, Vec<u8>)> {
     let cache = cache().lock().ok()?;
-    cache.get(link_id).map(|cached| (cached.fingerprint.clone(), cached.bytes.clone()))
+    cache
+        .get(link_id)
+        .map(|cached| (cached.fingerprint.clone(), cached.bytes.clone()))
 }
 
 pub fn fresh(link_id: &str) -> Option<(String, Vec<u8>)> {
@@ -86,7 +92,11 @@ pub fn remember(link_id: &str, fingerprint: &str, bytes: &[u8]) {
     }
     cache.insert(
         link_id.to_string(),
-        CachedOutput { fingerprint: fingerprint.to_string(), bytes: bytes.to_vec(), stored_at: Instant::now() },
+        CachedOutput {
+            fingerprint: fingerprint.to_string(),
+            bytes: bytes.to_vec(),
+            stored_at: Instant::now(),
+        },
     );
 }
 
@@ -101,7 +111,11 @@ pub fn touch(link_id: &str) {
 pub fn has_failed(link_id: &str, fingerprint: &str) -> bool {
     failures()
         .lock()
-        .map(|failures| failures.get(link_id).is_some_and(|failed| failed == fingerprint))
+        .map(|failures| {
+            failures
+                .get(link_id)
+                .is_some_and(|failed| failed == fingerprint)
+        })
         .unwrap_or(false)
 }
 

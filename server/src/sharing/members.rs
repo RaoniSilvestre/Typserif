@@ -1,18 +1,18 @@
 use axum::{
+    Json,
     extract::{Path, State},
     http::StatusCode,
-    Json,
 };
 use uuid::Uuid;
 
+use crate::db::sql_owned;
 use crate::{
+    AppState,
     accounts::signed_in::ActingAccount,
     sharing::access::{self, Resource},
-    sharing::team_access::can_manage_sharing,
     sharing::models::{CollaboratorView, InviteRequest},
-    AppState,
+    sharing::team_access::can_manage_sharing,
 };
-use crate::db::sql_owned;
 
 type ApiError = (StatusCode, String);
 
@@ -70,7 +70,11 @@ fn internal_error(error: sqlx::Error) -> ApiError {
     crate::http::server_errors::hidden(error)
 }
 
-pub async fn owner_of(state: &AppState, kind: ShareKind, item_id: &str) -> Result<String, ApiError> {
+pub async fn owner_of(
+    state: &AppState,
+    kind: ShareKind,
+    item_id: &str,
+) -> Result<String, ApiError> {
     let statement = format!("SELECT owner_id FROM {} WHERE id = $1", kind.item_table());
     sqlx::query_as::<_, (String,)>(sql_owned(statement))
         .bind(item_id)
@@ -78,19 +82,38 @@ pub async fn owner_of(state: &AppState, kind: ShareKind, item_id: &str) -> Resul
         .await
         .map_err(internal_error)?
         .map(|(owner_id,)| owner_id)
-        .ok_or((StatusCode::NOT_FOUND, format!("The {} was not found", kind.label())))
+        .ok_or((
+            StatusCode::NOT_FOUND,
+            format!("The {} was not found", kind.label()),
+        ))
 }
 
-async fn require_sharing_manager(state: &AppState, kind: ShareKind, item_id: &str, user_id: &str) -> Result<String, ApiError> {
+async fn require_sharing_manager(
+    state: &AppState,
+    kind: ShareKind,
+    item_id: &str,
+    user_id: &str,
+) -> Result<String, ApiError> {
     let owner_id = owner_of(state, kind, item_id).await?;
     if can_manage_sharing(state, &owner_id, user_id).await {
         Ok(owner_id)
     } else {
-        Err((StatusCode::FORBIDDEN, format!("Only the owner can manage who has access to this {}", kind.label())))
+        Err((
+            StatusCode::FORBIDDEN,
+            format!(
+                "Only the owner can manage who has access to this {}",
+                kind.label()
+            ),
+        ))
     }
 }
 
-pub(crate) async fn has_access(state: &AppState, kind: ShareKind, item_id: &str, user_id: &str) -> Result<bool, ApiError> {
+pub(crate) async fn has_access(
+    state: &AppState,
+    kind: ShareKind,
+    item_id: &str,
+    user_id: &str,
+) -> Result<bool, ApiError> {
     let user = Some(user_id.to_string());
     if matches!(kind, ShareKind::Folder) {
         return Ok(access::folder_role(state, item_id, &user).await.is_some());
@@ -111,28 +134,46 @@ pub(crate) async fn has_access(state: &AppState, kind: ShareKind, item_id: &str,
         return Ok(true);
     }
 
-    let item = format!("SELECT owner_id, folder_id FROM {} WHERE id = $1", kind.item_table());
-    let Some((owner_id, folder_id)) = sqlx::query_as::<_, (String, Option<String>)>(sql_owned(item))
-        .bind(item_id)
-        .fetch_optional(&state.db)
-        .await
-        .map_err(internal_error)?
+    let item = format!(
+        "SELECT owner_id, folder_id FROM {} WHERE id = $1",
+        kind.item_table()
+    );
+    let Some((owner_id, folder_id)) =
+        sqlx::query_as::<_, (String, Option<String>)>(sql_owned(item))
+            .bind(item_id)
+            .fetch_optional(&state.db)
+            .await
+            .map_err(internal_error)?
     else {
         return Ok(false);
     };
 
     Ok(owner_id == user_id
-        || crate::teams::content_role(state, &owner_id, user_id).await.is_some()
-        || access::inherited_role(state, &folder_id, &owner_id, &user).await.is_some())
+        || crate::teams::content_role(state, &owner_id, user_id)
+            .await
+            .is_some()
+        || access::inherited_role(state, &folder_id, &owner_id, &user)
+            .await
+            .is_some())
 }
 
 pub async fn revalidate(state: &AppState, kind: ShareKind, item_id: &str, owner_id: &str) {
     match kind {
-        ShareKind::Document => access::revalidate_resource(state, Resource::Document(item_id.to_string())).await,
-        ShareKind::Project => access::revalidate_resource(state, Resource::Project(item_id.to_string())).await,
+        ShareKind::Document => {
+            access::revalidate_resource(state, Resource::Document(item_id.to_string())).await
+        }
+        ShareKind::Project => {
+            access::revalidate_resource(state, Resource::Project(item_id.to_string())).await
+        }
         ShareKind::Folder => {
-            let documents = crate::drive::folders::items_in_folder_tree(state, "documents", item_id, owner_id).await.unwrap_or_default();
-            let projects = crate::drive::folders::items_in_folder_tree(state, "projects", item_id, owner_id).await.unwrap_or_default();
+            let documents =
+                crate::drive::folders::items_in_folder_tree(state, "documents", item_id, owner_id)
+                    .await
+                    .unwrap_or_default();
+            let projects =
+                crate::drive::folders::items_in_folder_tree(state, "projects", item_id, owner_id)
+                    .await
+                    .unwrap_or_default();
             for document_id in documents {
                 access::revalidate_resource(state, Resource::Document(document_id)).await;
             }
@@ -143,7 +184,12 @@ pub async fn revalidate(state: &AppState, kind: ShareKind, item_id: &str, owner_
     }
 }
 
-async fn list(state: &AppState, kind: ShareKind, item_id: &str, user_id: &str) -> Result<Json<Vec<CollaboratorView>>, ApiError> {
+async fn list(
+    state: &AppState,
+    kind: ShareKind,
+    item_id: &str,
+    user_id: &str,
+) -> Result<Json<Vec<CollaboratorView>>, ApiError> {
     if !has_access(state, kind, item_id, user_id).await? {
         return Err(access::forbidden());
     }
@@ -174,13 +220,19 @@ async fn invite(
     let owner_id = require_sharing_manager(state, kind, item_id, inviter_id).await?;
 
     if !matches!(payload.role.as_str(), "viewer" | "suggester" | "editor") {
-        return Err((StatusCode::BAD_REQUEST, "Role must be viewer, suggester or editor".to_string()));
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "Role must be viewer, suggester or editor".to_string(),
+        ));
     }
 
     let invited_user_id = crate::accounts::lookup::shareable_user_id(state, &payload.email).await?;
 
     if invited_user_id == owner_id {
-        return Err((StatusCode::BAD_REQUEST, format!("You already own this {}", kind.label())));
+        return Err((
+            StatusCode::BAD_REQUEST,
+            format!("You already own this {}", kind.label()),
+        ));
     }
 
     let upsert = format!(
@@ -199,7 +251,14 @@ async fn invite(
         .map_err(internal_error)?;
 
     revalidate(state, kind, item_id, &owner_id).await;
-    crate::sharing::notifications::item_shared(state, kind, item_id, inviter_id, &invited_user_id, &payload.role);
+    crate::sharing::notifications::item_shared(
+        state,
+        kind,
+        item_id,
+        inviter_id,
+        &invited_user_id,
+        &payload.role,
+    );
 
     let lookup = format!(
         "SELECT c.id, c.user_id, u.username, u.email, c.role, c.created_at \
@@ -217,10 +276,20 @@ async fn invite(
     Ok(Json(collaborator))
 }
 
-async fn remove(state: &AppState, kind: ShareKind, item_id: &str, collaborator_id: &str, user_id: &str) -> Result<StatusCode, ApiError> {
+async fn remove(
+    state: &AppState,
+    kind: ShareKind,
+    item_id: &str,
+    collaborator_id: &str,
+    user_id: &str,
+) -> Result<StatusCode, ApiError> {
     let owner_id = require_sharing_manager(state, kind, item_id, user_id).await?;
 
-    let statement = format!("DELETE FROM {} WHERE id = $1 AND {} = $2", kind.collaborator_table(), kind.item_column());
+    let statement = format!(
+        "DELETE FROM {} WHERE id = $1 AND {} = $2",
+        kind.collaborator_table(),
+        kind.item_column()
+    );
     let result = sqlx::query(sql_owned(statement))
         .bind(collaborator_id)
         .bind(item_id)
@@ -236,38 +305,98 @@ async fn remove(state: &AppState, kind: ShareKind, item_id: &str, collaborator_i
     Ok(StatusCode::NO_CONTENT)
 }
 
-pub async fn list_document_collaborators(State(state): State<AppState>, Path(id): Path<String>, ActingAccount(account_id): ActingAccount) -> Result<Json<Vec<CollaboratorView>>, ApiError> {
+pub async fn list_document_collaborators(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    ActingAccount(account_id): ActingAccount,
+) -> Result<Json<Vec<CollaboratorView>>, ApiError> {
     list(&state, ShareKind::Document, &id, &account_id).await
 }
 
-pub async fn invite_document_collaborator(State(state): State<AppState>, Path(id): Path<String>, ActingAccount(account_id): ActingAccount, Json(payload): Json<InviteRequest>) -> Result<Json<CollaboratorView>, ApiError> {
+pub async fn invite_document_collaborator(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    ActingAccount(account_id): ActingAccount,
+    Json(payload): Json<InviteRequest>,
+) -> Result<Json<CollaboratorView>, ApiError> {
     invite(&state, ShareKind::Document, &id, &account_id, payload).await
 }
 
-pub async fn remove_document_collaborator(State(state): State<AppState>, Path((id, collaborator_id)): Path<(String, String)>, ActingAccount(account_id): ActingAccount) -> Result<StatusCode, ApiError> {
-    remove(&state, ShareKind::Document, &id, &collaborator_id, &account_id).await
+pub async fn remove_document_collaborator(
+    State(state): State<AppState>,
+    Path((id, collaborator_id)): Path<(String, String)>,
+    ActingAccount(account_id): ActingAccount,
+) -> Result<StatusCode, ApiError> {
+    remove(
+        &state,
+        ShareKind::Document,
+        &id,
+        &collaborator_id,
+        &account_id,
+    )
+    .await
 }
 
-pub async fn list_project_collaborators(State(state): State<AppState>, Path(id): Path<String>, ActingAccount(account_id): ActingAccount) -> Result<Json<Vec<CollaboratorView>>, ApiError> {
+pub async fn list_project_collaborators(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    ActingAccount(account_id): ActingAccount,
+) -> Result<Json<Vec<CollaboratorView>>, ApiError> {
     list(&state, ShareKind::Project, &id, &account_id).await
 }
 
-pub async fn invite_project_collaborator(State(state): State<AppState>, Path(id): Path<String>, ActingAccount(account_id): ActingAccount, Json(payload): Json<InviteRequest>) -> Result<Json<CollaboratorView>, ApiError> {
+pub async fn invite_project_collaborator(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    ActingAccount(account_id): ActingAccount,
+    Json(payload): Json<InviteRequest>,
+) -> Result<Json<CollaboratorView>, ApiError> {
     invite(&state, ShareKind::Project, &id, &account_id, payload).await
 }
 
-pub async fn remove_project_collaborator(State(state): State<AppState>, Path((id, collaborator_id)): Path<(String, String)>, ActingAccount(account_id): ActingAccount) -> Result<StatusCode, ApiError> {
-    remove(&state, ShareKind::Project, &id, &collaborator_id, &account_id).await
+pub async fn remove_project_collaborator(
+    State(state): State<AppState>,
+    Path((id, collaborator_id)): Path<(String, String)>,
+    ActingAccount(account_id): ActingAccount,
+) -> Result<StatusCode, ApiError> {
+    remove(
+        &state,
+        ShareKind::Project,
+        &id,
+        &collaborator_id,
+        &account_id,
+    )
+    .await
 }
 
-pub async fn list_folder_collaborators(State(state): State<AppState>, Path(id): Path<String>, ActingAccount(account_id): ActingAccount) -> Result<Json<Vec<CollaboratorView>>, ApiError> {
+pub async fn list_folder_collaborators(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    ActingAccount(account_id): ActingAccount,
+) -> Result<Json<Vec<CollaboratorView>>, ApiError> {
     list(&state, ShareKind::Folder, &id, &account_id).await
 }
 
-pub async fn invite_folder_collaborator(State(state): State<AppState>, Path(id): Path<String>, ActingAccount(account_id): ActingAccount, Json(payload): Json<InviteRequest>) -> Result<Json<CollaboratorView>, ApiError> {
+pub async fn invite_folder_collaborator(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    ActingAccount(account_id): ActingAccount,
+    Json(payload): Json<InviteRequest>,
+) -> Result<Json<CollaboratorView>, ApiError> {
     invite(&state, ShareKind::Folder, &id, &account_id, payload).await
 }
 
-pub async fn remove_folder_collaborator(State(state): State<AppState>, Path((id, collaborator_id)): Path<(String, String)>, ActingAccount(account_id): ActingAccount) -> Result<StatusCode, ApiError> {
-    remove(&state, ShareKind::Folder, &id, &collaborator_id, &account_id).await
+pub async fn remove_folder_collaborator(
+    State(state): State<AppState>,
+    Path((id, collaborator_id)): Path<(String, String)>,
+    ActingAccount(account_id): ActingAccount,
+) -> Result<StatusCode, ApiError> {
+    remove(
+        &state,
+        ShareKind::Folder,
+        &id,
+        &collaborator_id,
+        &account_id,
+    )
+    .await
 }

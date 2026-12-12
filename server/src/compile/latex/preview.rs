@@ -28,7 +28,11 @@ fn page_markup(page_number: usize, width: f32, height: f32, scale: f32) -> Strin
     )
 }
 
-pub fn chosen_page_input(pdf: Vec<u8>, choice: PageChoice, scale: f32) -> Result<ProjectInput, String> {
+pub fn chosen_page_input(
+    pdf: Vec<u8>,
+    choice: PageChoice,
+    scale: f32,
+) -> Result<ProjectInput, String> {
     let document = read_pdf(pdf.clone())?;
     let pages = document.pages();
     if pages.is_empty() {
@@ -38,7 +42,10 @@ pub fn chosen_page_input(pdf: Vec<u8>, choice: PageChoice, scale: f32) -> Result
         PageChoice::All => (1..=pages.len()).collect(),
         PageChoice::One(number) if number >= 1 && number <= pages.len() => vec![number],
         PageChoice::One(number) => {
-            return Err(format!("Page {number} does not exist. The document has {} page(s).", pages.len()));
+            return Err(format!(
+                "Page {number} does not exist. The document has {} page(s).",
+                pages.len()
+            ));
         }
     };
     let source: String = numbers
@@ -48,7 +55,10 @@ pub fn chosen_page_input(pdf: Vec<u8>, choice: PageChoice, scale: f32) -> Result
             page_markup(number, width, height, scale)
         })
         .collect();
-    Ok(ProjectInput::single(source, HashMap::from([(PAGES_FILE.to_string(), pdf)])))
+    Ok(ProjectInput::single(
+        source,
+        HashMap::from([(PAGES_FILE.to_string(), pdf)]),
+    ))
 }
 
 fn without_comments(latex: &str) -> String {
@@ -69,7 +79,9 @@ fn without_comments(latex: &str) -> String {
 }
 
 fn document_body(latex: &str) -> &str {
-    let Some(start) = latex.find(BODY_START) else { return latex };
+    let Some(start) = latex.find(BODY_START) else {
+        return latex;
+    };
     let body = &latex[start + BODY_START.len()..];
     body.find(BODY_END).map(|end| &body[..end]).unwrap_or(body)
 }
@@ -80,7 +92,10 @@ fn readable_text(latex: &str) -> String {
     while let Some(character) = characters.next() {
         if character == '\\' {
             let mut skipped_name = false;
-            while characters.peek().is_some_and(|next| next.is_ascii_alphabetic()) {
+            while characters
+                .peek()
+                .is_some_and(|next| next.is_ascii_alphabetic())
+            {
                 characters.next();
                 skipped_name = true;
             }
@@ -97,21 +112,37 @@ fn readable_text(latex: &str) -> String {
     text
 }
 
-pub fn source_stats(entrypoint: &str, files: &HashMap<String, Vec<u8>>, pages: usize) -> DocumentStats {
+pub fn source_stats(
+    entrypoint: &str,
+    files: &HashMap<String, Vec<u8>>,
+    pages: usize,
+) -> DocumentStats {
     let mut text = String::new();
     for (path, bytes) in files {
         if !is_latex_path(path) {
             continue;
         }
         let source = without_comments(&String::from_utf8_lossy(bytes));
-        let content = if path == entrypoint { document_body(&source).to_string() } else { source };
+        let content = if path == entrypoint {
+            document_body(&source).to_string()
+        } else {
+            source
+        };
         text.push_str(&readable_text(&content));
         text.push('\n');
     }
     DocumentStats {
         pages,
         words: text.split_whitespace().count(),
-        characters: text.split_whitespace().collect::<Vec<_>>().join(" ").chars().count(),
-        characters_excluding_spaces: text.chars().filter(|character| !character.is_whitespace()).count(),
+        characters: text
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .chars()
+            .count(),
+        characters_excluding_spaces: text
+            .chars()
+            .filter(|character| !character.is_whitespace())
+            .count(),
     }
 }

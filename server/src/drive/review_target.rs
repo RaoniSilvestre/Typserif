@@ -1,10 +1,10 @@
 use axum::http::StatusCode;
 use serde::Serialize;
 
+use crate::AppState;
 use crate::db::sql;
 use crate::realtime::live_documents::{document_room, project_file_room};
 use crate::sharing::access::{self, AccessRole};
-use crate::AppState;
 
 type ApiError = (StatusCode, String);
 
@@ -47,7 +47,9 @@ pub enum ReviewTarget {
 impl ReviewTarget {
     pub fn new(kind: ReviewKind, target_id: String) -> Self {
         match kind {
-            ReviewKind::Document => Self::Document { document_id: target_id },
+            ReviewKind::Document => Self::Document {
+                document_id: target_id,
+            },
             ReviewKind::ProjectFile => Self::ProjectFile { file_id: target_id },
         }
     }
@@ -90,36 +92,58 @@ pub async fn project_of_file(state: &AppState, file_id: &str) -> Result<String, 
         .ok_or_else(file_not_found)
 }
 
-pub async fn project_role(state: &AppState, project_id: &str, user_id: &str) -> Result<AccessRole, ApiError> {
+pub async fn project_role(
+    state: &AppState,
+    project_id: &str,
+    user_id: &str,
+) -> Result<AccessRole, ApiError> {
     access::project_access(state, project_id, &Some(user_id.to_string()))
         .await
         .map(|(_, role)| role)
         .ok_or_else(access::forbidden)
 }
 
-pub async fn project_file_target(state: &AppState, project_id: &str, file_id: &str) -> Result<ReviewTarget, ApiError> {
-    sqlx::query_as::<_, (String,)>(sql("SELECT id FROM project_files WHERE id = $1 AND project_id = $2 AND kind = 'text'"))
-        .bind(file_id)
-        .bind(project_id)
-        .fetch_optional(&state.db)
-        .await
-        .map_err(internal_error)?
-        .ok_or_else(file_not_found)?;
-    Ok(ReviewTarget::ProjectFile { file_id: file_id.to_string() })
+pub async fn project_file_target(
+    state: &AppState,
+    project_id: &str,
+    file_id: &str,
+) -> Result<ReviewTarget, ApiError> {
+    sqlx::query_as::<_, (String,)>(sql(
+        "SELECT id FROM project_files WHERE id = $1 AND project_id = $2 AND kind = 'text'",
+    ))
+    .bind(file_id)
+    .bind(project_id)
+    .fetch_optional(&state.db)
+    .await
+    .map_err(internal_error)?
+    .ok_or_else(file_not_found)?;
+    Ok(ReviewTarget::ProjectFile {
+        file_id: file_id.to_string(),
+    })
 }
 
-pub async fn review_access(state: &AppState, target: &ReviewTarget, user_id: &str) -> Result<ReviewAccess, ApiError> {
+pub async fn review_access(
+    state: &AppState,
+    target: &ReviewTarget,
+    user_id: &str,
+) -> Result<ReviewAccess, ApiError> {
     match target {
         ReviewTarget::Document { document_id } => {
             let (_, role) = access::document_role(state, document_id, &Some(user_id.to_string()))
                 .await
                 .ok_or_else(access::forbidden)?;
-            Ok(ReviewAccess { role, live_room: document_room(document_id) })
+            Ok(ReviewAccess {
+                role,
+                live_room: document_room(document_id),
+            })
         }
         ReviewTarget::ProjectFile { file_id } => {
             let project_id = project_of_file(state, file_id).await?;
             let role = project_role(state, &project_id, user_id).await?;
-            Ok(ReviewAccess { role, live_room: project_file_room(&project_id, file_id) })
+            Ok(ReviewAccess {
+                role,
+                live_room: project_file_room(&project_id, file_id),
+            })
         }
     }
 }

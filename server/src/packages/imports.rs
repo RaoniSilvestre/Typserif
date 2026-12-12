@@ -1,8 +1,8 @@
 use std::collections::{HashMap, HashSet};
 
+use crate::AppState;
 use crate::compile::compiler::ProjectInput;
 use crate::db::sql;
-use crate::AppState;
 
 const IMPORT_START: &str = "\"@";
 const OUTSIDE_NAMESPACES: &[&str] = &["preview", "local"];
@@ -19,7 +19,11 @@ pub struct PackageImport {
 
 impl PackageImport {
     pub fn new(namespace: &str, name: &str, version: &str) -> Self {
-        Self { namespace: namespace.to_string(), name: name.to_string(), version: version.to_string() }
+        Self {
+            namespace: namespace.to_string(),
+            name: name.to_string(),
+            version: version.to_string(),
+        }
     }
 
     pub fn key(&self) -> String {
@@ -52,8 +56,13 @@ pub fn imported_packages(source: &str) -> Vec<PackageImport> {
         if !namespace.chars().all(is_name_character) || OUTSIDE_NAMESPACES.contains(&namespace) {
             continue;
         }
-        let end = package.find(|character: char| !is_package_character(character)).unwrap_or(package.len());
-        found.extend(PackageImport::from_key(&format!("{namespace}/{}", &package[..end])));
+        let end = package
+            .find(|character: char| !is_package_character(character))
+            .unwrap_or(package.len());
+        found.extend(PackageImport::from_key(&format!(
+            "{namespace}/{}",
+            &package[..end]
+        )));
     }
     found
 }
@@ -65,9 +74,12 @@ fn typst_sources<'a>(files: impl Iterator<Item = (&'a String, &'a Vec<u8>)>) -> 
         .collect()
 }
 
-pub async fn visible_version_id(state: &AppState, account_id: &str, package: &PackageImport) -> Option<String> {
-    sqlx::query_as::<_, (String,)>(sql(
-        "SELECT v.id \
+pub async fn visible_version_id(
+    state: &AppState,
+    account_id: &str,
+    package: &PackageImport,
+) -> Option<String> {
+    sqlx::query_as::<_, (String,)>(sql("SELECT v.id \
          FROM package_versions v \
          JOIN packages p ON p.id = v.package_id \
          LEFT JOIN package_handles h ON h.account_id = p.owner_id \
@@ -75,8 +87,7 @@ pub async fn visible_version_id(state: &AppState, account_id: &str, package: &Pa
          AND (p.visibility = 'public' OR p.owner_id = $5 \
          OR EXISTS (SELECT 1 FROM package_members m WHERE m.package_id = p.id AND m.user_id = $6) \
          OR EXISTS (SELECT 1 FROM package_teams t WHERE t.package_id = p.id AND (t.team_id = $7 \
-         OR t.team_id IN (SELECT tm.team_id FROM team_members tm WHERE tm.user_id = $8))))",
-    ))
+         OR t.team_id IN (SELECT tm.team_id FROM team_members tm WHERE tm.user_id = $8))))"))
     .bind(&package.namespace)
     .bind(&package.namespace)
     .bind(&package.name)
@@ -92,17 +103,27 @@ pub async fn visible_version_id(state: &AppState, account_id: &str, package: &Pa
     .map(|(version_id,)| version_id)
 }
 
-pub async fn load_version(state: &AppState, account_id: &str, package: &PackageImport) -> Option<HashMap<String, Vec<u8>>> {
+pub async fn load_version(
+    state: &AppState,
+    account_id: &str,
+    package: &PackageImport,
+) -> Option<HashMap<String, Vec<u8>>> {
     let version_id = visible_version_id(state, account_id, package).await?;
-    let rows = sqlx::query_as::<_, (String, Vec<u8>)>(sql("SELECT path, data FROM package_files WHERE version_id = $1"))
-        .bind(&version_id)
-        .fetch_all(&state.db)
-        .await
-        .ok()?;
+    let rows = sqlx::query_as::<_, (String, Vec<u8>)>(sql(
+        "SELECT path, data FROM package_files WHERE version_id = $1",
+    ))
+    .bind(&version_id)
+    .fetch_all(&state.db)
+    .await
+    .ok()?;
     (!rows.is_empty()).then(|| rows.into_iter().collect())
 }
 
-pub async fn load_packages(state: &AppState, account_id: &str, mut pending: Vec<PackageImport>) -> PackageFiles {
+pub async fn load_packages(
+    state: &AppState,
+    account_id: &str,
+    mut pending: Vec<PackageImport>,
+) -> PackageFiles {
     let mut packages = PackageFiles::new();
     let mut seen = HashSet::new();
     while let Some(package) = pending.pop() {
@@ -121,10 +142,22 @@ pub async fn load_packages(state: &AppState, account_id: &str, mut pending: Vec<
 }
 
 pub async fn load_imported(state: &AppState, account_id: &str, sources: &[&str]) -> PackageFiles {
-    load_packages(state, account_id, sources.iter().flat_map(|source| imported_packages(source)).collect()).await
+    load_packages(
+        state,
+        account_id,
+        sources
+            .iter()
+            .flat_map(|source| imported_packages(source))
+            .collect(),
+    )
+    .await
 }
 
-pub fn reader_account(owner_id: &str, role: crate::sharing::access::AccessRole, user_id: &Option<String>) -> String {
+pub fn reader_account(
+    owner_id: &str,
+    role: crate::sharing::access::AccessRole,
+    user_id: &Option<String>,
+) -> String {
     if role == crate::sharing::access::AccessRole::Owner {
         owner_id.to_string()
     } else {
@@ -140,19 +173,27 @@ pub async fn attach_imported(state: &AppState, input: &mut ProjectInput, account
 
 #[cfg(test)]
 mod tests {
-    use super::{imported_packages, PackageImport};
+    use super::{PackageImport, imported_packages};
 
     #[test]
     fn finds_server_imports() {
         let source = "#import \"@oskar/thesis:1.0.0\": *\n#import \"@preview/cetz:0.3.0\"\n#include \"@typstdrive/other:1.2.0/lib.typ\"";
         assert_eq!(
             imported_packages(source),
-            vec![PackageImport::new("oskar", "thesis", "1.0.0"), PackageImport::new("typstdrive", "other", "1.2.0")]
+            vec![
+                PackageImport::new("oskar", "thesis", "1.0.0"),
+                PackageImport::new("typstdrive", "other", "1.2.0")
+            ]
         );
     }
 
     #[test]
     fn ignores_incomplete_specs_and_other_text() {
-        assert!(imported_packages("\"@typstdrive/ \" \"@oskar/name\" \"@oskar/:1.0.0\" ana@example.com/a:1").is_empty());
+        assert!(
+            imported_packages(
+                "\"@typstdrive/ \" \"@oskar/name\" \"@oskar/:1.0.0\" ana@example.com/a:1"
+            )
+            .is_empty()
+        );
     }
 }

@@ -24,11 +24,14 @@ fn ensure_exists(themes: &[Theme], id: &str) -> Result<(), ApiError> {
 }
 
 fn check_name_free(themes: &[Theme], name: &str, editing_id: Option<&str>) -> Result<(), ApiError> {
-    let taken = themes
-        .iter()
-        .any(|theme| Some(theme.id.as_str()) != editing_id && theme.name.eq_ignore_ascii_case(name));
+    let taken = themes.iter().any(|theme| {
+        Some(theme.id.as_str()) != editing_id && theme.name.eq_ignore_ascii_case(name)
+    });
     if taken {
-        Err((StatusCode::CONFLICT, format!("A theme named {name} already exists")))
+        Err((
+            StatusCode::CONFLICT,
+            format!("A theme named {name} already exists"),
+        ))
     } else {
         Ok(())
     }

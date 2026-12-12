@@ -6,12 +6,12 @@ use std::collections::HashMap;
 use typst::diag::{SourceDiagnostic, Warned};
 use typst::format::Complete;
 use typst::layout::{Frame, FrameItem};
-use typst::utils::Scalar;
 use typst::model::Document;
+use typst::utils::Scalar;
 use typst_html::{HtmlDocument, HtmlOptions};
 use typst_layout::PagedDocument;
-use typst_pdf::{pdf, PdfOptions};
-use typst_render::{render, PngFormat, RenderOptions};
+use typst_pdf::{PdfOptions, pdf};
+use typst_render::{PngFormat, RenderOptions, render};
 use typst_svg::{SvgFormat, SvgOptions};
 
 pub struct Preview {
@@ -69,13 +69,19 @@ pub(crate) fn svg_options(doc: &PagedDocument) -> SvgOptions<Complete> {
     requested.resolve(doc.options().get::<SvgFormat>())
 }
 
-pub(crate) fn export_svg_pages(pages: &[&typst_layout::Page], options: &SvgOptions<Complete>) -> Vec<String> {
+pub(crate) fn export_svg_pages(
+    pages: &[&typst_layout::Page],
+    options: &SvgOptions<Complete>,
+) -> Vec<String> {
     let threads = std::thread::available_parallelism()
         .map_or(1, |n| n.get())
         .min(8)
         .min(pages.len());
     if threads <= 1 {
-        return pages.iter().map(|page| typst_svg::svg(page, options)).collect();
+        return pages
+            .iter()
+            .map(|page| typst_svg::svg(page, options))
+            .collect();
     }
     let mut svgs = vec![String::new(); pages.len()];
     std::thread::scope(|scope| {
@@ -146,7 +152,11 @@ pub struct PagePoint {
 #[derive(Serialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
 pub enum ClickTarget {
-    Source { path: String, offset: usize, editable: bool },
+    Source {
+        path: String,
+        offset: usize,
+        editable: bool,
+    },
     Page(PagePoint),
 }
 
@@ -166,7 +176,10 @@ pub type CompileFailure = Vec<(SourceDiagnostic, Option<std::ops::Range<usize>>)
 const CACHE_TICK: std::time::Duration = std::time::Duration::from_secs(60);
 
 pub(crate) fn env_usize(name: &str, default: usize) -> usize {
-    std::env::var(name).ok().and_then(|v| v.trim().parse().ok()).unwrap_or(default)
+    std::env::var(name)
+        .ok()
+        .and_then(|v| v.trim().parse().ok())
+        .unwrap_or(default)
 }
 
 pub(crate) fn resident_bytes() -> Option<usize> {
@@ -189,11 +202,14 @@ fn container_memory_limit() -> Option<usize> {
 
 pub(crate) fn cache_memory_budget() -> usize {
     let default_budget = DEFAULT_CACHE_MEMORY_MB * 1_000_000;
-    let default_budget = container_memory_limit().map_or(default_budget, |limit| default_budget.min(limit / 10 * 7));
+    let default_budget =
+        container_memory_limit().map_or(default_budget, |limit| default_budget.min(limit / 10 * 7));
     std::env::var("TYPST_CACHE_MAX_MEMORY_MB")
         .ok()
         .and_then(|value| value.trim().parse::<usize>().ok())
-        .map_or(default_budget, |megabytes| megabytes.saturating_mul(1_000_000))
+        .map_or(default_budget, |megabytes| {
+            megabytes.saturating_mul(1_000_000)
+        })
 }
 
 pub fn spawn_cache_eviction() {
@@ -205,13 +221,17 @@ pub fn spawn_cache_eviction() {
     );
     std::thread::Builder::new()
         .name("typst-cache-eviction".into())
-        .spawn(move || loop {
-            std::thread::sleep(CACHE_TICK);
-            let over_budget = resident_bytes().is_some_and(|rss| rss > max_memory);
-            if over_budget {
-                tracing::info!("Typst cache: over the memory budget, dropping entries unused for 1 min");
+        .spawn(move || {
+            loop {
+                std::thread::sleep(CACHE_TICK);
+                let over_budget = resident_bytes().is_some_and(|rss| rss > max_memory);
+                if over_budget {
+                    tracing::info!(
+                        "Typst cache: over the memory budget, dropping entries unused for 1 min"
+                    );
+                }
+                typst::comemo::evict(if over_budget { 1 } else { max_idle_ticks });
             }
-            typst::comemo::evict(if over_budget { 1 } else { max_idle_ticks });
         })
         .expect("failed to start the Typst cache eviction thread");
 }
@@ -224,13 +244,19 @@ pub enum PageOutput<T> {
 }
 
 pub(crate) fn compile_paged(world: &MemoryWorld) -> Result<PagedDocument, CompileFailure> {
-    let Warned { output, warnings: _ } = typst::compile::<PagedDocument>(world);
+    let Warned {
+        output,
+        warnings: _,
+    } = typst::compile::<PagedDocument>(world);
     output.map_err(|errors| {
         use typst::WorldExt;
-        errors.into_iter().map(|diagnostic| {
-            let range = world.range(diagnostic.span);
-            (diagnostic, range)
-        }).collect()
+        errors
+            .into_iter()
+            .map(|diagnostic| {
+                let range = world.range(diagnostic.span);
+                (diagnostic, range)
+            })
+            .collect()
     })
 }
 
@@ -249,13 +275,18 @@ where
     F: FnOnce(&TypstCompiler) -> T + Send + 'static,
     T: Send + 'static,
 {
-    let permit = crate::compile::limits::acquire().await.map_err(|_| JobError::Busy)?;
+    let permit = crate::compile::limits::acquire()
+        .await
+        .map_err(|_| JobError::Busy)?;
     let started = std::time::Instant::now();
     let handle = tokio::task::spawn_blocking(move || {
         let output = job(&TypstCompiler);
         let elapsed = started.elapsed();
         if elapsed > crate::compile::limits::time_limit() {
-            tracing::warn!("A Typst compile finished after {} s, past the time limit", elapsed.as_secs());
+            tracing::warn!(
+                "A Typst compile finished after {} s, past the time limit",
+                elapsed.as_secs()
+            );
         }
         drop(permit);
         output
@@ -267,7 +298,10 @@ where
             Err(JobError::Failed)
         }
         Err(_) => {
-            tracing::warn!("A Typst compile passed the {} s time limit and keeps its compile slot until it ends", crate::compile::limits::time_limit().as_secs());
+            tracing::warn!(
+                "A Typst compile passed the {} s time limit and keeps its compile slot until it ends",
+                crate::compile::limits::time_limit().as_secs()
+            );
             Err(JobError::TimedOut)
         }
     }
@@ -289,44 +323,84 @@ impl TypstCompiler {
         let svgs = export_svg_pages(&pages, &options);
         let thumbnail = svgs.first().cloned().unwrap_or_default();
         let notes = crate::compile::speaker_notes::page_notes(&world, &document);
-        Ok(Preview { svgs, thumbnail, stats, notes, outside_dependencies: world.outside_dependencies() })
+        Ok(Preview {
+            svgs,
+            thumbnail,
+            stats,
+            notes,
+            outside_dependencies: world.outside_dependencies(),
+        })
     }
 
-    pub fn cursor_positions(&self, input: ProjectInput, path: &str, utf16_offset: usize) -> Vec<PagePoint> {
-        compiled(input).map_or_else(Vec::new, |compiled| positions::cursor_positions(&compiled.world, &compiled.document, path, utf16_offset))
+    pub fn cursor_positions(
+        &self,
+        input: ProjectInput,
+        path: &str,
+        utf16_offset: usize,
+    ) -> Vec<PagePoint> {
+        compiled(input).map_or_else(Vec::new, |compiled| {
+            positions::cursor_positions(&compiled.world, &compiled.document, path, utf16_offset)
+        })
     }
 
-    pub fn click_target(&self, input: ProjectInput, page: usize, x: f64, y: f64) -> Option<ClickTarget> {
+    pub fn click_target(
+        &self,
+        input: ProjectInput,
+        page: usize,
+        x: f64,
+        y: f64,
+    ) -> Option<ClickTarget> {
         let compiled = compiled(input)?;
         positions::click_target(&compiled.world, &compiled.document, page, x, y)
     }
 
-    pub fn export_png_page(&self, input: ProjectInput, page_number: usize, scale: f32) -> Result<PageOutput<Vec<u8>>, CompileFailure> {
+    pub fn export_png_page(
+        &self,
+        input: ProjectInput,
+        page_number: usize,
+        scale: f32,
+    ) -> Result<PageOutput<Vec<u8>>, CompileFailure> {
         let document = paged_document(input)?;
-        let Some(page) = page_number.checked_sub(1).and_then(|index| document.pages().get(index)) else {
-            return Ok(PageOutput::Missing { pages: document.pages().len() });
+        let Some(page) = page_number
+            .checked_sub(1)
+            .and_then(|index| document.pages().get(index))
+        else {
+            return Ok(PageOutput::Missing {
+                pages: document.pages().len(),
+            });
         };
         let mut options = png_options(&document);
         options.format.ppi.v = Scalar::new(options.format.ppi.v.get() * scale as f64);
-        Ok(PageOutput::Page(render(page, &options).encode_png().unwrap_or_default()))
+        Ok(PageOutput::Page(
+            render(page, &options).encode_png().unwrap_or_default(),
+        ))
     }
 
-    pub fn export_svg_page(&self, input: ProjectInput, page_number: usize) -> Result<PageOutput<String>, CompileFailure> {
+    pub fn export_svg_page(
+        &self,
+        input: ProjectInput,
+        page_number: usize,
+    ) -> Result<PageOutput<String>, CompileFailure> {
         let document = paged_document(input)?;
-        let Some(page) = page_number.checked_sub(1).and_then(|index| document.pages().get(index)) else {
-            return Ok(PageOutput::Missing { pages: document.pages().len() });
+        let Some(page) = page_number
+            .checked_sub(1)
+            .and_then(|index| document.pages().get(index))
+        else {
+            return Ok(PageOutput::Missing {
+                pages: document.pages().len(),
+            });
         };
-        Ok(PageOutput::Page(typst_svg::svg(page, &svg_options(&document))))
+        Ok(PageOutput::Page(typst_svg::svg(
+            page,
+            &svg_options(&document),
+        )))
     }
 
     pub fn page_count(&self, input: ProjectInput) -> Result<usize, CompileFailure> {
         paged_document(input).map(|document| document.pages().len())
     }
 
-    pub fn export_pdf(
-        &self,
-        input: ProjectInput,
-    ) -> Result<Vec<u8>, CompileFailure> {
+    pub fn export_pdf(&self, input: ProjectInput) -> Result<Vec<u8>, CompileFailure> {
         let world = input.into_world(false);
         match typst::compile::<PagedDocument>(&world) {
             Warned {
@@ -336,10 +410,13 @@ impl TypstCompiler {
                 let opts = PdfOptions::default();
                 pdf(&doc, &opts).output.map_err(|errors| {
                     use typst::WorldExt;
-                    errors.into_iter().map(|d| {
-                        let range = world.range(d.span);
-                        (d, range)
-                    }).collect()
+                    errors
+                        .into_iter()
+                        .map(|d| {
+                            let range = world.range(d.span);
+                            (d, range)
+                        })
+                        .collect()
                 })
             }
             Warned {
@@ -358,10 +435,7 @@ impl TypstCompiler {
         }
     }
 
-    pub fn export_png(
-        &self,
-        input: ProjectInput,
-    ) -> Result<Vec<u8>, CompileFailure> {
+    pub fn export_png(&self, input: ProjectInput) -> Result<Vec<u8>, CompileFailure> {
         let world = input.into_world(false);
         match typst::compile::<PagedDocument>(&world) {
             Warned {
@@ -393,10 +467,7 @@ impl TypstCompiler {
         }
     }
 
-    pub fn export_html(
-        &self,
-        input: ProjectInput,
-    ) -> Result<String, CompileFailure> {
+    pub fn export_html(&self, input: ProjectInput) -> Result<String, CompileFailure> {
         let world = input.into_world(true);
         let document = match typst::compile::<HtmlDocument>(&world) {
             Warned {

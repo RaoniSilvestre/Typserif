@@ -1,8 +1,8 @@
 use axum_extra::extract::cookie::Key;
 use sqlx::AnyPool;
-use std::sync::Arc;
 use std::collections::HashMap;
-use tokio::sync::{broadcast, Mutex, RwLock};
+use std::sync::Arc;
+use tokio::sync::{Mutex, RwLock, broadcast};
 
 use desktop::devices::{DeviceEvent, DevicePresence};
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
@@ -91,14 +91,18 @@ async fn main() {
         Ok(secret) => {
             let bytes = secret.as_bytes();
             if bytes.len() < 64 {
-                tracing::warn!("COOKIE_SECRET is shorter than 64 bytes; sessions will not persist across restarts");
+                tracing::warn!(
+                    "COOKIE_SECRET is shorter than 64 bytes; sessions will not persist across restarts"
+                );
                 Key::generate()
             } else {
                 Key::from(bytes)
             }
         }
         Err(_) => {
-            tracing::warn!("COOKIE_SECRET not set; generating a random key. Sessions will be invalidated on restart.");
+            tracing::warn!(
+                "COOKIE_SECRET not set; generating a random key. Sessions will be invalidated on restart."
+            );
             Key::generate()
         }
     };
@@ -149,14 +153,21 @@ async fn main() {
     let port = std::env::var("PORT").unwrap_or_else(|_| "3000".to_string());
     let (listener, addr) = bind_listener(&port).await;
     tracing::info!("Server listening on http://{}", addr);
-    axum::serve(listener, app.into_make_service_with_connect_info::<std::net::SocketAddr>())
-        .await
-        .unwrap();
+    axum::serve(
+        listener,
+        app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+    )
+    .await
+    .unwrap();
 }
 
 async fn bind_listener(port: &str) -> (tokio::net::TcpListener, String) {
     let host = std::env::var("HOST").unwrap_or_default();
-    let host = if host.trim().is_empty() { DEFAULT_HOST } else { host.trim() };
+    let host = if host.trim().is_empty() {
+        DEFAULT_HOST
+    } else {
+        host.trim()
+    };
     let address = listen_address(host, port);
     let listener = tokio::net::TcpListener::bind(&address)
         .await

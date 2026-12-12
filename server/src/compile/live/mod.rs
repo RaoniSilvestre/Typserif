@@ -45,7 +45,10 @@ impl LiveTarget {
     }
 
     pub fn for_room(room_id: &str) -> Self {
-        match room_id.strip_prefix("project:").and_then(|rest| rest.split_once(':')) {
+        match room_id
+            .strip_prefix("project:")
+            .and_then(|rest| rest.split_once(':'))
+        {
             Some((project_id, _)) => Self::Project(project_id.to_string()),
             None => Self::Document(room_id.to_string()),
         }
@@ -65,10 +68,18 @@ impl Viewer {
         if self.role == AccessRole::Owner {
             return "owner".to_string();
         }
-        format!("{}:{}", self.role.as_str(), self.user_id.as_deref().unwrap_or("public"))
+        format!(
+            "{}:{}",
+            self.role.as_str(),
+            self.user_id.as_deref().unwrap_or("public")
+        )
     }
 
     pub async fn scoped<F: Future>(&self, work: F) -> F::Output {
-        limits::for_owner(self.compile_owner.clone(), crate::sharing::links::with_grants(self.grants.clone(), work)).await
+        limits::for_owner(
+            self.compile_owner.clone(),
+            crate::sharing::links::with_grants(self.grants.clone(), work),
+        )
+        .await
     }
 }

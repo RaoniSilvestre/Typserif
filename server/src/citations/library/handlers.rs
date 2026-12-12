@@ -1,21 +1,21 @@
-use axum::extract::{Path, Query, State};
-use axum::http::{header, StatusCode};
-use axum::response::IntoResponse;
 use axum::Json;
+use axum::extract::{Path, Query, State};
+use axum::http::{StatusCode, header};
+use axum::response::IntoResponse;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::access::{self, LibraryAccess, PERSONAL_LIBRARY};
 use super::collections::{self, Collection};
-use super::diff::{diff, Diff};
+use super::diff::{Diff, diff};
 use super::imports::{self, ApplyRequest, ApplySummary, ImportSource};
 use super::refresh::library_changed;
 use super::store::{self, NewItem, ReferenceItem};
+use crate::AppState;
 use crate::accounts::signed_in::SessionOrDevice;
 use crate::accounts::signed_in::SignedInUser;
-use crate::citations::format::{render_library, BibliographyFormat};
 use crate::citations::ApiError;
-use crate::AppState;
+use crate::citations::format::{BibliographyFormat, render_library};
 
 #[derive(Serialize)]
 pub struct LibrarySummary {
@@ -72,29 +72,61 @@ pub struct AddedItem {
     pub id: String,
 }
 
-async fn editable(state: &AppState, user_id: &str, library: &str) -> Result<LibraryAccess, ApiError> {
+async fn editable(
+    state: &AppState,
+    user_id: &str,
+    library: &str,
+) -> Result<LibraryAccess, ApiError> {
     let access = access::resolve(state, user_id, library).await?;
     access.require_edit()?;
     Ok(access)
 }
 
-async fn add_to_collection(state: &AppState, access: &LibraryAccess, collection_id: Option<String>, ids: &[String]) -> Result<(), ApiError> {
+async fn add_to_collection(
+    state: &AppState,
+    access: &LibraryAccess,
+    collection_id: Option<String>,
+    ids: &[String],
+) -> Result<(), ApiError> {
     match collection_id.filter(|id| !id.is_empty()) {
-        Some(collection_id) => collections::set_membership(state, &access.account_id, &collection_id, ids, true).await,
+        Some(collection_id) => {
+            collections::set_membership(state, &access.account_id, &collection_id, ids, true).await
+        }
         None => Ok(()),
     }
 }
 
-pub async fn libraries(State(state): State<AppState>, SessionOrDevice(user_id): SessionOrDevice) -> Result<Json<Vec<LibrarySummary>>, ApiError> {
-    let mut libraries = vec![LibrarySummary { id: PERSONAL_LIBRARY.to_string(), name: "My references".to_string(), is_team: false, can_edit: true }];
-    for team in crate::teams::handlers::user_teams(&state, &user_id).await.map_err(crate::citations::internal_error)? {
-        let can_edit = crate::teams::TeamRole::parse(&team.role).is_some_and(crate::teams::TeamRole::can_change_content);
-        libraries.push(LibrarySummary { id: team.id, name: team.name, is_team: true, can_edit });
+pub async fn libraries(
+    State(state): State<AppState>,
+    SessionOrDevice(user_id): SessionOrDevice,
+) -> Result<Json<Vec<LibrarySummary>>, ApiError> {
+    let mut libraries = vec![LibrarySummary {
+        id: PERSONAL_LIBRARY.to_string(),
+        name: "My references".to_string(),
+        is_team: false,
+        can_edit: true,
+    }];
+    for team in crate::teams::handlers::user_teams(&state, &user_id)
+        .await
+        .map_err(crate::citations::internal_error)?
+    {
+        let can_edit = crate::teams::TeamRole::parse(&team.role)
+            .is_some_and(crate::teams::TeamRole::can_change_content);
+        libraries.push(LibrarySummary {
+            id: team.id,
+            name: team.name,
+            is_team: true,
+            can_edit,
+        });
     }
     Ok(Json(libraries))
 }
 
-pub async fn get_library(State(state): State<AppState>, SessionOrDevice(user_id): SessionOrDevice, Path(library): Path<String>) -> Result<Json<LibraryView>, ApiError> {
+pub async fn get_library(
+    State(state): State<AppState>,
+    SessionOrDevice(user_id): SessionOrDevice,
+    Path(library): Path<String>,
+) -> Result<Json<LibraryView>, ApiError> {
     let access = access::resolve(&state, &user_id, &library).await?;
     Ok(Json(LibraryView {
         items: store::list(&state, &access.account_id).await?,
@@ -111,10 +143,22 @@ pub async fn add_item(
     Json(request): Json<ItemRequest>,
 ) -> Result<Json<AddedItem>, ApiError> {
     let access = editable(&state, &user_id, &library).await?;
-    let ids = store::insert_many(&state, &access.account_id, &user_id, vec![NewItem { csl: request.csl, source: "manual", zotero: None }]).await?;
+    let ids = store::insert_many(
+        &state,
+        &access.account_id,
+        &user_id,
+        vec![NewItem {
+            csl: request.csl,
+            source: "manual",
+            zotero: None,
+        }],
+    )
+    .await?;
     add_to_collection(&state, &access, request.collection_id, &ids).await?;
     library_changed(&state, &access.account_id);
-    Ok(Json(AddedItem { id: ids.into_iter().next().unwrap_or_default() }))
+    Ok(Json(AddedItem {
+        id: ids.into_iter().next().unwrap_or_default(),
+    }))
 }
 
 pub async fn look_up_item(
@@ -125,11 +169,24 @@ pub async fn look_up_item(
     Json(request): Json<LookupRequest>,
 ) -> Result<Json<AddedItem>, ApiError> {
     let access = editable(&state, &user_id, &library).await?;
-    let csl = crate::citations::entries::look_up(&state, &signed_in_id, &request.identifier).await?;
-    let ids = store::insert_many(&state, &access.account_id, &user_id, vec![NewItem { csl, source: "lookup", zotero: None }]).await?;
+    let csl =
+        crate::citations::entries::look_up(&state, &signed_in_id, &request.identifier).await?;
+    let ids = store::insert_many(
+        &state,
+        &access.account_id,
+        &user_id,
+        vec![NewItem {
+            csl,
+            source: "lookup",
+            zotero: None,
+        }],
+    )
+    .await?;
     add_to_collection(&state, &access, request.collection_id, &ids).await?;
     library_changed(&state, &access.account_id);
-    Ok(Json(AddedItem { id: ids.into_iter().next().unwrap_or_default() }))
+    Ok(Json(AddedItem {
+        id: ids.into_iter().next().unwrap_or_default(),
+    }))
 }
 
 pub async fn update_item(
@@ -163,7 +220,9 @@ pub async fn create_collection(
     Json(request): Json<NameRequest>,
 ) -> Result<Json<Collection>, ApiError> {
     let access = editable(&state, &user_id, &library).await?;
-    Ok(Json(collections::create(&state, &access.account_id, &request.name).await?))
+    Ok(Json(
+        collections::create(&state, &access.account_id, &request.name).await?,
+    ))
 }
 
 pub async fn rename_collection(
@@ -195,7 +254,14 @@ pub async fn change_membership(
     Json(request): Json<MembershipRequest>,
 ) -> Result<StatusCode, ApiError> {
     let access = editable(&state, &user_id, &library).await?;
-    collections::set_membership(&state, &access.account_id, &collection_id, &request.ids, request.add).await?;
+    collections::set_membership(
+        &state,
+        &access.account_id,
+        &collection_id,
+        &request.ids,
+        request.add,
+    )
+    .await?;
     library_changed(&state, &access.account_id);
     Ok(StatusCode::NO_CONTENT)
 }
@@ -210,7 +276,11 @@ pub async fn preview_import(
     let access = editable(&state, &user_id, &library).await?;
     let incoming = imports::incoming_items(&state, &signed_in_id, source).await?;
     let current = store::list(&state, &access.account_id).await?;
-    Ok(Json(diff(&current, incoming.items, incoming.removal_scope.as_deref())))
+    Ok(Json(diff(
+        &current,
+        incoming.items,
+        incoming.removal_scope.as_deref(),
+    )))
 }
 
 pub async fn apply_import(
@@ -239,9 +309,22 @@ pub async fn export(
     }
     let items = store::items_for_render(&state, &access.account_id, collection.as_deref()).await?;
     let (text, _) = render_library(format, &items);
-    let file_name = if format == BibliographyFormat::Bibtex { "references.bib" } else { "references.yml" };
+    let file_name = if format == BibliographyFormat::Bibtex {
+        "references.bib"
+    } else {
+        "references.yml"
+    };
     Ok((
-        [(header::CONTENT_TYPE, "text/plain; charset=utf-8".to_string()), (header::CONTENT_DISPOSITION, format!("attachment; filename=\"{file_name}\""))],
+        [
+            (
+                header::CONTENT_TYPE,
+                "text/plain; charset=utf-8".to_string(),
+            ),
+            (
+                header::CONTENT_DISPOSITION,
+                format!("attachment; filename=\"{file_name}\""),
+            ),
+        ],
         text,
     ))
 }

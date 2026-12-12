@@ -1,14 +1,14 @@
 use axum::{
+    Json,
     extract::{Path, State},
     http::StatusCode,
-    Json,
 };
 use axum_extra::extract::cookie::SignedCookieJar;
 use serde::{Deserialize, Serialize};
 
+use crate::AppState;
 use crate::accounts::signed_in::ActingAccount;
 use crate::admin::users::require_admin;
-use crate::AppState;
 use crate::db::sql;
 
 const DEFAULT_QUOTA_KEY: &str = "storage.default_quota";
@@ -33,17 +33,33 @@ pub struct StorageUsage {
 
 impl StorageUsage {
     fn new(documents_size_bytes: i64, files_size_bytes: i64, projects_size_bytes: i64) -> Self {
-        Self::with_parts(documents_size_bytes, files_size_bytes, projects_size_bytes, 0, 0)
+        Self::with_parts(
+            documents_size_bytes,
+            files_size_bytes,
+            projects_size_bytes,
+            0,
+            0,
+        )
     }
 
-    fn with_parts(documents_size_bytes: i64, files_size_bytes: i64, projects_size_bytes: i64, fonts_size_bytes: i64, trash_size_bytes: i64) -> Self {
+    fn with_parts(
+        documents_size_bytes: i64,
+        files_size_bytes: i64,
+        projects_size_bytes: i64,
+        fonts_size_bytes: i64,
+        trash_size_bytes: i64,
+    ) -> Self {
         Self {
             documents_size_bytes,
             files_size_bytes,
             projects_size_bytes,
             fonts_size_bytes,
             trash_size_bytes,
-            total_size_bytes: documents_size_bytes + files_size_bytes + projects_size_bytes + fonts_size_bytes + trash_size_bytes,
+            total_size_bytes: documents_size_bytes
+                + files_size_bytes
+                + projects_size_bytes
+                + fonts_size_bytes
+                + trash_size_bytes,
         }
     }
 }
@@ -104,17 +120,18 @@ const USAGE_SQL: &str = "SELECT \
          INNER JOIN projects p ON p.id = pf.project_id WHERE p.owner_id = $7 AND p.deleted_at IS NOT NULL), 0) AS BIGINT)";
 
 pub async fn usage_for(state: &AppState, user_id: &str) -> StorageUsage {
-    let (documents, files, projects, fonts, trash) = sqlx::query_as::<_, (i64, i64, i64, i64, i64)>(sql(USAGE_SQL))
-        .bind(user_id)
-        .bind(user_id)
-        .bind(user_id)
-        .bind(user_id)
-        .bind(user_id)
-        .bind(user_id)
-        .bind(user_id)
-        .fetch_one(&state.db)
-        .await
-        .unwrap_or((0, 0, 0, 0, 0));
+    let (documents, files, projects, fonts, trash) =
+        sqlx::query_as::<_, (i64, i64, i64, i64, i64)>(sql(USAGE_SQL))
+            .bind(user_id)
+            .bind(user_id)
+            .bind(user_id)
+            .bind(user_id)
+            .bind(user_id)
+            .bind(user_id)
+            .bind(user_id)
+            .fetch_one(&state.db)
+            .await
+            .unwrap_or((0, 0, 0, 0, 0));
     StorageUsage::with_parts(documents, files, projects, fonts, trash)
 }
 
@@ -131,8 +148,16 @@ impl DefaultQuotas {
 
 pub async fn default_quotas(state: &AppState) -> DefaultQuotas {
     let settings = crate::admin::site_settings::load_settings(state, "storage.").await;
-    let read = |key: &str| settings.get(key).and_then(|value| value.parse().ok()).unwrap_or(0);
-    DefaultQuotas { users: read(DEFAULT_QUOTA_KEY), teams: read(DEFAULT_TEAM_QUOTA_KEY) }
+    let read = |key: &str| {
+        settings
+            .get(key)
+            .and_then(|value| value.parse().ok())
+            .unwrap_or(0)
+    };
+    DefaultQuotas {
+        users: read(DEFAULT_QUOTA_KEY),
+        teams: read(DEFAULT_TEAM_QUOTA_KEY),
+    }
 }
 
 async fn is_team_account(state: &AppState, account_id: &str) -> bool {
@@ -145,18 +170,22 @@ async fn is_team_account(state: &AppState, account_id: &str) -> bool {
 }
 
 async fn quota_override(state: &AppState, user_id: &str) -> Option<i64> {
-    sqlx::query_as::<_, (i64,)>(sql("SELECT quota_bytes FROM user_storage_quotas WHERE user_id = $1"))
-        .bind(user_id)
-        .fetch_optional(&state.db)
-        .await
-        .unwrap_or(None)
-        .map(|(quota,)| quota)
+    sqlx::query_as::<_, (i64,)>(sql(
+        "SELECT quota_bytes FROM user_storage_quotas WHERE user_id = $1",
+    ))
+    .bind(user_id)
+    .fetch_optional(&state.db)
+    .await
+    .unwrap_or(None)
+    .map(|(quota,)| quota)
 }
 
 pub async fn quota_for(state: &AppState, user_id: &str) -> i64 {
     match quota_override(state, user_id).await {
         Some(quota) => quota,
-        None => default_quotas(state).await.for_account(is_team_account(state, user_id).await),
+        None => default_quotas(state)
+            .await
+            .for_account(is_team_account(state, user_id).await),
     }
 }
 
@@ -175,7 +204,11 @@ fn format_bytes(bytes: i64) -> String {
     }
 }
 
-pub async fn ensure_room(state: &AppState, owner_id: &str, additional_bytes: i64) -> Result<(), ApiError> {
+pub async fn ensure_room(
+    state: &AppState,
+    owner_id: &str,
+    additional_bytes: i64,
+) -> Result<(), ApiError> {
     if additional_bytes <= 0 {
         return Ok(());
     }
@@ -202,7 +235,10 @@ pub async fn ensure_room(state: &AppState, owner_id: &str, additional_bytes: i64
 
 fn validate_quota(quota: i64) -> Result<(), ApiError> {
     if !(0..=MAX_QUOTA_BYTES).contains(&quota) {
-        return Err((StatusCode::BAD_REQUEST, "Quota must be between 0 and 1 PB".to_string()));
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "Quota must be between 0 and 1 PB".to_string(),
+        ));
     }
     Ok(())
 }
@@ -240,18 +276,29 @@ pub async fn overview(
 
     let users: Vec<UserStorage> = rows
         .into_iter()
-        .map(|(user_id, username, email, account_kind, quota_override, documents, files, projects)| {
-            let is_team = account_kind == "team";
-            UserStorage {
+        .map(
+            |(
                 user_id,
                 username,
                 email,
-                is_team,
-                usage: StorageUsage::new(documents, files, projects),
+                account_kind,
                 quota_override,
-                quota_bytes: quota_override.unwrap_or(defaults.for_account(is_team)),
-            }
-        })
+                documents,
+                files,
+                projects,
+            )| {
+                let is_team = account_kind == "team";
+                UserStorage {
+                    user_id,
+                    username,
+                    email,
+                    is_team,
+                    usage: StorageUsage::new(documents, files, projects),
+                    quota_override,
+                    quota_bytes: quota_override.unwrap_or(defaults.for_account(is_team)),
+                }
+            },
+        )
         .collect();
 
     let total_size_bytes = users.iter().map(|user| user.usage.total_size_bytes).sum();
@@ -286,7 +333,11 @@ pub async fn update_default_quota(
         .map_err(internal_error)?;
 
     for (key, value) in &changes {
-        let action = if *key == DEFAULT_TEAM_QUOTA_KEY { "settings.storage_default_team_quota" } else { "settings.storage_default_quota" };
+        let action = if *key == DEFAULT_TEAM_QUOTA_KEY {
+            "settings.storage_default_team_quota"
+        } else {
+            "settings.storage_default_quota"
+        };
         crate::admin::audit::record(&state, &admin_id, &client, action, "", value).await;
     }
 
@@ -334,7 +385,15 @@ pub async fn update_user_quota(
         }
     }
 
-    crate::admin::audit::record(&state, &admin_id, &client, "storage.user_quota", &user_id, &format!("{:?}", payload.quota_bytes)).await;
+    crate::admin::audit::record(
+        &state,
+        &admin_id,
+        &client,
+        "storage.user_quota",
+        &user_id,
+        &format!("{:?}", payload.quota_bytes),
+    )
+    .await;
 
     Ok(Json(UserQuotaResponse {
         quota_override: payload.quota_bytes,

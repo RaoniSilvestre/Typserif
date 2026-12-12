@@ -1,15 +1,15 @@
 use axum::{
+    Json,
     extract::{Query, State},
     http::StatusCode,
-    Json,
 };
 use axum_extra::extract::cookie::SignedCookieJar;
 use serde::{Deserialize, Serialize};
 
-use crate::accounts::sessions::CurrentSession;
-use crate::admin::users::require_admin;
-use crate::admin::site_settings::{load_settings, save_settings};
 use crate::AppState;
+use crate::accounts::sessions::CurrentSession;
+use crate::admin::site_settings::{load_settings, save_settings};
+use crate::admin::users::require_admin;
 use crate::db::sql;
 
 const PUBLISHING_ENABLED_KEY: &str = "packages.publishing_enabled";
@@ -57,7 +57,10 @@ pub fn parse_visibility(value: &str) -> Result<&'static str, ApiError> {
     match value.trim() {
         PUBLIC => Ok(PUBLIC),
         PRIVATE => Ok(PRIVATE),
-        _ => Err((StatusCode::BAD_REQUEST, "Visibility must be public or private".to_string())),
+        _ => Err((
+            StatusCode::BAD_REQUEST,
+            "Visibility must be public or private".to_string(),
+        )),
     }
 }
 
@@ -67,25 +70,42 @@ impl PackagePolicy {
             return Ok(());
         }
         if !self.publishing_enabled {
-            return Err((StatusCode::FORBIDDEN, "Package publishing is disabled on this instance".to_string()));
+            return Err((
+                StatusCode::FORBIDDEN,
+                "Package publishing is disabled on this instance".to_string(),
+            ));
         }
         if self.admins_only {
-            return Err((StatusCode::FORBIDDEN, "Only administrators can publish packages".to_string()));
+            return Err((
+                StatusCode::FORBIDDEN,
+                "Only administrators can publish packages".to_string(),
+            ));
         }
         Ok(())
     }
 
     pub fn check_visibility(&self, visibility: &str, is_admin: bool) -> Result<(), ApiError> {
         if visibility == PRIVATE && !is_admin && !self.allow_private_packages {
-            return Err((StatusCode::FORBIDDEN, "Private packages are turned off on this instance".to_string()));
+            return Err((
+                StatusCode::FORBIDDEN,
+                "Private packages are turned off on this instance".to_string(),
+            ));
         }
         Ok(())
     }
 
-    pub fn visibility_for_new_package(&self, requested: Option<&str>, is_admin: bool) -> Result<&'static str, ApiError> {
+    pub fn visibility_for_new_package(
+        &self,
+        requested: Option<&str>,
+        is_admin: bool,
+    ) -> Result<&'static str, ApiError> {
         let visibility = match requested {
             Some(value) => parse_visibility(value)?,
-            None if self.default_visibility == PRIVATE && (is_admin || self.allow_private_packages) => PRIVATE,
+            None if self.default_visibility == PRIVATE
+                && (is_admin || self.allow_private_packages) =>
+            {
+                PRIVATE
+            }
             None => PUBLIC,
         };
         self.check_visibility(visibility, is_admin)?;
@@ -96,7 +116,10 @@ impl PackagePolicy {
         if self.max_package_size_bytes > 0 && size_bytes > self.max_package_size_bytes {
             return Err((
                 StatusCode::PAYLOAD_TOO_LARGE,
-                format!("Package is {} bytes; the limit is {} bytes", size_bytes, self.max_package_size_bytes),
+                format!(
+                    "Package is {} bytes; the limit is {} bytes",
+                    size_bytes, self.max_package_size_bytes
+                ),
             ));
         }
         Ok(())
@@ -106,7 +129,10 @@ impl PackagePolicy {
         if self.max_versions_per_package > 0 && existing_versions >= self.max_versions_per_package {
             return Err((
                 StatusCode::FORBIDDEN,
-                format!("This package already has the maximum of {} versions", self.max_versions_per_package),
+                format!(
+                    "This package already has the maximum of {} versions",
+                    self.max_versions_per_package
+                ),
             ));
         }
         Ok(())
@@ -115,8 +141,19 @@ impl PackagePolicy {
 
 pub async fn load_policy(state: &AppState) -> PackagePolicy {
     let settings = load_settings(state, "packages.").await;
-    let flag = |key: &str, fallback: bool| settings.get(key).map(|value| value == "true").unwrap_or(fallback);
-    let number = |key: &str| settings.get(key).and_then(|value| value.parse::<i64>().ok()).unwrap_or(0).max(0);
+    let flag = |key: &str, fallback: bool| {
+        settings
+            .get(key)
+            .map(|value| value == "true")
+            .unwrap_or(fallback)
+    };
+    let number = |key: &str| {
+        settings
+            .get(key)
+            .and_then(|value| value.parse::<i64>().ok())
+            .unwrap_or(0)
+            .max(0)
+    };
 
     PackagePolicy {
         publishing_enabled: flag(PUBLISHING_ENABLED_KEY, true),
@@ -134,13 +171,15 @@ pub async fn load_policy(state: &AppState) -> PackagePolicy {
 }
 
 pub async fn is_admin(state: &AppState, user_id: &str) -> Result<bool, ApiError> {
-    Ok(sqlx::query_as::<_, (i64,)>(sql("SELECT is_admin FROM users WHERE id = $1"))
-        .bind(user_id)
-        .fetch_optional(&state.db)
-        .await
-        .map_err(crate::http::server_errors::hidden)?
-        .map(|(admin,)| admin != 0)
-        .unwrap_or(false))
+    Ok(
+        sqlx::query_as::<_, (i64,)>(sql("SELECT is_admin FROM users WHERE id = $1"))
+            .bind(user_id)
+            .fetch_optional(&state.db)
+            .await
+            .map_err(crate::http::server_errors::hidden)?
+            .map(|(admin,)| admin != 0)
+            .unwrap_or(false),
+    )
 }
 
 pub async fn own_policy(
@@ -151,7 +190,11 @@ pub async fn own_policy(
 ) -> Result<Json<UserPackagePolicy>, ApiError> {
     let signed_in_user_id = session.0.user_id;
     let publisher_id = match query.project_id {
-        Some(project_id) => super::publish::publishable_project(&state, &project_id, &signed_in_user_id).await?.owner_id,
+        Some(project_id) => {
+            super::publish::publishable_project(&state, &project_id, &signed_in_user_id)
+                .await?
+                .owner_id
+        }
         None => jar
             .get("session_user_id")
             .map(|cookie| cookie.value().to_string())
@@ -188,24 +231,50 @@ pub async fn update_policy(
     let admin_id = require_admin(&state, &jar).await?;
 
     if payload.max_package_size_bytes < 0 || payload.max_versions_per_package < 0 {
-        return Err((StatusCode::BAD_REQUEST, "Limits cannot be negative".to_string()));
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "Limits cannot be negative".to_string(),
+        ));
     }
     let default_visibility = parse_visibility(&payload.default_visibility)?;
 
     let entries = [
-        (PUBLISHING_ENABLED_KEY, payload.publishing_enabled.to_string()),
+        (
+            PUBLISHING_ENABLED_KEY,
+            payload.publishing_enabled.to_string(),
+        ),
         (ADMINS_ONLY_KEY, payload.admins_only.to_string()),
         (MAX_SIZE_KEY, payload.max_package_size_bytes.to_string()),
-        (MAX_VERSIONS_KEY, payload.max_versions_per_package.to_string()),
+        (
+            MAX_VERSIONS_KEY,
+            payload.max_versions_per_package.to_string(),
+        ),
         (OWNER_DELETE_KEY, payload.allow_owner_delete.to_string()),
-        (PRIVATE_PACKAGES_KEY, payload.allow_private_packages.to_string()),
+        (
+            PRIVATE_PACKAGES_KEY,
+            payload.allow_private_packages.to_string(),
+        ),
         (DEFAULT_VISIBILITY_KEY, default_visibility.to_string()),
     ];
     save_settings(&state, &entries)
         .await
         .map_err(crate::http::server_errors::hidden)?;
 
-    crate::admin::audit::record(&state, &admin_id, &client, "settings.packages", "", &format!("publishing {}, admins only {}, private packages {}, default {}", payload.publishing_enabled, payload.admins_only, payload.allow_private_packages, default_visibility)).await;
+    crate::admin::audit::record(
+        &state,
+        &admin_id,
+        &client,
+        "settings.packages",
+        "",
+        &format!(
+            "publishing {}, admins only {}, private packages {}, default {}",
+            payload.publishing_enabled,
+            payload.admins_only,
+            payload.allow_private_packages,
+            default_visibility
+        ),
+    )
+    .await;
 
     Ok(Json(load_policy(&state).await))
 }

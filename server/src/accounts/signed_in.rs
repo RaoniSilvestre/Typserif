@@ -4,8 +4,8 @@ use axum::http::request::Parts;
 use axum::http::{Method, StatusCode};
 use axum_extra::extract::cookie::{Key, SignedCookieJar};
 
-use crate::desktop::spaces::{readable_space, writable_space};
 use crate::AppState;
+use crate::desktop::spaces::{readable_space, writable_space};
 
 pub struct SignedInUser(pub String);
 
@@ -20,19 +20,27 @@ fn not_logged_in() -> (StatusCode, String) {
 }
 
 fn is_desktop_route(parts: &Parts) -> bool {
-    let path = parts.extensions.get::<OriginalUri>().map_or_else(|| parts.uri.path(), |original| original.0.path());
+    let path = parts
+        .extensions
+        .get::<OriginalUri>()
+        .map_or_else(|| parts.uri.path(), |original| original.0.path());
     path.starts_with(DESKTOP_ROUTE_PREFIX)
 }
 
 impl FromRequestParts<AppState> for SignedInUser {
     type Rejection = (StatusCode, String);
 
-    async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, Self::Rejection> {
+    async fn from_request_parts(
+        parts: &mut Parts,
+        state: &AppState,
+    ) -> Result<Self, Self::Rejection> {
         if parts.headers.contains_key(AUTHORIZATION) && is_desktop_route(parts) {
             let user_id = crate::desktop::authenticate(state, &parts.headers).await?;
             return Ok(SignedInUser(user_id));
         }
-        let jar = SignedCookieJar::<Key>::from_request_parts(parts, state).await.map_err(|_| not_logged_in())?;
+        let jar = SignedCookieJar::<Key>::from_request_parts(parts, state)
+            .await
+            .map_err(|_| not_logged_in())?;
         jar.get("session_user_id")
             .map(|cookie| SignedInUser(cookie.value().to_string()))
             .ok_or_else(not_logged_in)
@@ -42,8 +50,14 @@ impl FromRequestParts<AppState> for SignedInUser {
 impl FromRequestParts<AppState> for SessionOrDevice {
     type Rejection = (StatusCode, String);
 
-    async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, Self::Rejection> {
-        if let Some(session) = parts.extensions.get::<crate::accounts::sessions::ActiveSession>() {
+    async fn from_request_parts(
+        parts: &mut Parts,
+        state: &AppState,
+    ) -> Result<Self, Self::Rejection> {
+        if let Some(session) = parts
+            .extensions
+            .get::<crate::accounts::sessions::ActiveSession>()
+        {
             return Ok(SessionOrDevice(session.user_id.clone()));
         }
         if parts.headers.contains_key(AUTHORIZATION) && is_desktop_route(parts) {
@@ -61,7 +75,10 @@ fn is_read_only(method: &Method) -> bool {
 impl FromRequestParts<AppState> for ActingAccount {
     type Rejection = (StatusCode, String);
 
-    async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, Self::Rejection> {
+    async fn from_request_parts(
+        parts: &mut Parts,
+        state: &AppState,
+    ) -> Result<Self, Self::Rejection> {
         if !parts.headers.contains_key(AUTHORIZATION) || !is_desktop_route(parts) {
             let SignedInUser(account_id) = SignedInUser::from_request_parts(parts, state).await?;
             return Ok(ActingAccount(account_id));

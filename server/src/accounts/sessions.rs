@@ -1,18 +1,18 @@
+use axum::Json;
 use axum::extract::{FromRequestParts, Path, State};
 use axum::http::request::Parts;
 use axum::http::{HeaderMap, StatusCode};
-use axum::Json;
 use axum_extra::extract::cookie::{Cookie, CookieJar, SameSite};
 use chrono::{DateTime, TimeDelta, Utc};
 use serde::Serialize;
 use sqlx::FromRow;
 use uuid::Uuid;
 
+use crate::AppState;
 use crate::accounts::client_info::ClientInfo;
 use crate::accounts::cookies;
 use crate::db::sql;
 use crate::sharing::live_sessions::revoke_login;
-use crate::AppState;
 
 pub const SESSION_COOKIE: &str = "typserif_session";
 const OLD_SESSION_COOKIE: &str = "typstdrive_session";
@@ -82,11 +82,19 @@ fn session_cookie(token: String, session_days: i64) -> Cookie<'static> {
 pub fn without_session(jar: CookieJar) -> CookieJar {
     [SESSION_COOKIE, OLD_SESSION_COOKIE]
         .into_iter()
-        .fold(jar, |jar, name| jar.remove(Cookie::build(name).path("/").build()))
+        .fold(jar, |jar, name| {
+            jar.remove(Cookie::build(name).path("/").build())
+        })
 }
 
-pub async fn start_session(state: &AppState, user_id: &str, client: &ClientInfo) -> Result<Cookie<'static>, ApiError> {
-    let session_days = crate::accounts::auth_settings::load(state).await.session_days;
+pub async fn start_session(
+    state: &AppState,
+    user_id: &str,
+    client: &ClientInfo,
+) -> Result<Cookie<'static>, ApiError> {
+    let session_days = crate::accounts::auth_settings::load(state)
+        .await
+        .session_days;
     let token = generate_token();
     let now = Utc::now();
     let expires_at = now + TimeDelta::days(session_days);
@@ -116,19 +124,23 @@ pub async fn start_session(state: &AppState, user_id: &str, client: &ClientInfo)
 }
 
 pub async fn end_session(state: &AppState, headers: &HeaderMap) {
-    for token in [SESSION_COOKIE, OLD_SESSION_COOKIE].into_iter().filter_map(|name| cookies::read(headers, name)) {
+    for token in [SESSION_COOKIE, OLD_SESSION_COOKIE]
+        .into_iter()
+        .filter_map(|name| cookies::read(headers, name))
+    {
         end_session_with_token(state, &token).await;
     }
 }
 
 async fn end_session_with_token(state: &AppState, token: &str) {
     let token_hash = hash_token(token);
-    let session = sqlx::query_as::<_, (String,)>(sql("SELECT id FROM user_sessions WHERE token_hash = $1"))
-        .bind(&token_hash)
-        .fetch_optional(&state.db)
-        .await
-        .ok()
-        .flatten();
+    let session =
+        sqlx::query_as::<_, (String,)>(sql("SELECT id FROM user_sessions WHERE token_hash = $1"))
+            .bind(&token_hash)
+            .fetch_optional(&state.db)
+            .await
+            .ok()
+            .flatten();
     let _ = sqlx::query(sql("DELETE FROM user_sessions WHERE token_hash = $1"))
         .bind(&token_hash)
         .execute(&state.db)
@@ -139,27 +151,37 @@ async fn end_session_with_token(state: &AppState, token: &str) {
 }
 
 pub async fn is_active(state: &AppState, session_id: &str) -> Result<bool, sqlx::Error> {
-    sqlx::query_as::<_, (String,)>(sql("SELECT id FROM user_sessions WHERE id = $1 AND expires_at > $2"))
-        .bind(session_id)
-        .bind(format_time(Utc::now()))
-        .fetch_optional(&state.db)
-        .await
-        .map(|session| session.is_some())
+    sqlx::query_as::<_, (String,)>(sql(
+        "SELECT id FROM user_sessions WHERE id = $1 AND expires_at > $2",
+    ))
+    .bind(session_id)
+    .bind(format_time(Utc::now()))
+    .fetch_optional(&state.db)
+    .await
+    .map(|session| session.is_some())
 }
 
-pub async fn end_all_sessions(state: &AppState, user_id: &str, keep_session_id: Option<&str>) -> Result<u64, ApiError> {
-    let ended = sqlx::query_as::<_, (String,)>(sql("SELECT id FROM user_sessions WHERE user_id = $1 AND id <> $2"))
-        .bind(user_id)
-        .bind(keep_session_id.unwrap_or(""))
-        .fetch_all(&state.db)
-        .await
-        .map_err(internal_error)?;
-    let result = sqlx::query(sql("DELETE FROM user_sessions WHERE user_id = $1 AND id <> $2"))
-        .bind(user_id)
-        .bind(keep_session_id.unwrap_or(""))
-        .execute(&state.db)
-        .await
-        .map_err(internal_error)?;
+pub async fn end_all_sessions(
+    state: &AppState,
+    user_id: &str,
+    keep_session_id: Option<&str>,
+) -> Result<u64, ApiError> {
+    let ended = sqlx::query_as::<_, (String,)>(sql(
+        "SELECT id FROM user_sessions WHERE user_id = $1 AND id <> $2",
+    ))
+    .bind(user_id)
+    .bind(keep_session_id.unwrap_or(""))
+    .fetch_all(&state.db)
+    .await
+    .map_err(internal_error)?;
+    let result = sqlx::query(sql(
+        "DELETE FROM user_sessions WHERE user_id = $1 AND id <> $2",
+    ))
+    .bind(user_id)
+    .bind(keep_session_id.unwrap_or(""))
+    .execute(&state.db)
+    .await
+    .map_err(internal_error)?;
     for (session_id,) in ended {
         revoke_login(state, &session_id).await;
     }
@@ -167,7 +189,8 @@ pub async fn end_all_sessions(state: &AppState, user_id: &str, keep_session_id: 
 }
 
 pub async fn resolve(state: &AppState, headers: &HeaderMap) -> Option<ActiveSession> {
-    let token = cookies::read(headers, SESSION_COOKIE).or_else(|| cookies::read(headers, OLD_SESSION_COOKIE))?;
+    let token = cookies::read(headers, SESSION_COOKIE)
+        .or_else(|| cookies::read(headers, OLD_SESSION_COOKIE))?;
     let now = Utc::now();
 
     let (session_id, user_id, last_seen_at) = sqlx::query_as::<_, (String, String, String)>(sql(
@@ -181,14 +204,19 @@ pub async fn resolve(state: &AppState, headers: &HeaderMap) -> Option<ActiveSess
 
     let refresh_before = format_time(now - TimeDelta::seconds(LAST_SEEN_INTERVAL_SECONDS));
     if last_seen_at < refresh_before {
-        let _ = sqlx::query(sql("UPDATE user_sessions SET last_seen_at = $1 WHERE id = $2"))
-            .bind(format_time(now))
-            .bind(&session_id)
-            .execute(&state.db)
-            .await;
+        let _ = sqlx::query(sql(
+            "UPDATE user_sessions SET last_seen_at = $1 WHERE id = $2",
+        ))
+        .bind(format_time(now))
+        .bind(&session_id)
+        .execute(&state.db)
+        .await;
     }
 
-    Some(ActiveSession { session_id, user_id })
+    Some(ActiveSession {
+        session_id,
+        user_id,
+    })
 }
 
 pub async fn list_sessions(
@@ -217,12 +245,14 @@ pub async fn revoke_session(
     Path(session_id): Path<String>,
     jar: CookieJar,
 ) -> Result<(CookieJar, StatusCode), ApiError> {
-    let result = sqlx::query(sql("DELETE FROM user_sessions WHERE id = $1 AND user_id = $2"))
-        .bind(&session_id)
-        .bind(&session.user_id)
-        .execute(&state.db)
-        .await
-        .map_err(internal_error)?;
+    let result = sqlx::query(sql(
+        "DELETE FROM user_sessions WHERE id = $1 AND user_id = $2",
+    ))
+    .bind(&session_id)
+    .bind(&session.user_id)
+    .execute(&state.db)
+    .await
+    .map_err(internal_error)?;
 
     if result.rows_affected() == 0 {
         return Err((StatusCode::NOT_FOUND, "Session not found".to_string()));
@@ -230,7 +260,11 @@ pub async fn revoke_session(
 
     revoke_login(&state, &session_id).await;
 
-    let jar = if session_id == session.session_id { without_session(jar) } else { jar };
+    let jar = if session_id == session.session_id {
+        without_session(jar)
+    } else {
+        jar
+    };
     Ok((jar, StatusCode::NO_CONTENT))
 }
 

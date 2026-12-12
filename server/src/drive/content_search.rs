@@ -1,13 +1,13 @@
+use axum::Json;
 use axum::extract::{Query, State};
 use axum::http::StatusCode;
-use axum::Json;
 use serde::{Deserialize, Serialize};
 use sqlx::FromRow;
 
+use crate::AppState;
 use crate::accounts::signed_in::ActingAccount;
 use crate::db::sql;
 use crate::drive::projects::decode_text_blob;
-use crate::AppState;
 
 type ApiError = (StatusCode, String);
 
@@ -31,14 +31,28 @@ pub struct ContentSearchQuery {
 
 impl ContentSearchQuery {
     fn accepts(&self, found: &FoundDocument, user_id: &str) -> bool {
-        let FoundDocument { owner_id, language, updated_at, .. } = found;
+        let FoundDocument {
+            owner_id,
+            language,
+            updated_at,
+            ..
+        } = found;
         let size = found.content.as_ref().map_or(0, Vec::len);
-        let document_language = language.as_deref().unwrap_or(crate::compile::latex::TYPST_LANGUAGE);
+        let document_language = language
+            .as_deref()
+            .unwrap_or(crate::compile::latex::TYPST_LANGUAGE);
         let updated_day = updated_at.get(..10).unwrap_or(updated_at.as_str());
-        self.language.as_deref().is_none_or(|wanted| wanted == document_language)
-            && self.shared.is_none_or(|wanted| wanted == (owner_id != user_id))
+        self.language
+            .as_deref()
+            .is_none_or(|wanted| wanted == document_language)
+            && self
+                .shared
+                .is_none_or(|wanted| wanted == (owner_id != user_id))
             && (self.public != Some(true) || found.public_role.is_some())
-            && self.role.as_deref().is_none_or(|role| owner_id != user_id && found.role.as_deref() == Some(role))
+            && self
+                .role
+                .as_deref()
+                .is_none_or(|role| owner_id != user_id && found.role.as_deref() == Some(role))
             && self.larger.is_none_or(|bytes| size > bytes)
             && self.smaller.is_none_or(|bytes| size < bytes)
             && self.before.as_deref().is_none_or(|day| updated_day < day)
@@ -106,7 +120,17 @@ pub async fn search_document_text(
 
 fn find_matches(rows: Vec<FoundDocument>, needle: &str, user_id: &str) -> Vec<ContentSearchResult> {
     let mut results = Vec::new();
-    for FoundDocument { id, owner_id, title, folder_id, updated_at, language, content, .. } in rows {
+    for FoundDocument {
+        id,
+        owner_id,
+        title,
+        folder_id,
+        updated_at,
+        language,
+        content,
+        ..
+    } in rows
+    {
         let text = decode_text_blob(content.as_deref().unwrap_or_default());
         let lowercase_text = text.to_lowercase();
         let Some(first_match) = lowercase_text.find(needle) else {
@@ -130,11 +154,17 @@ fn find_matches(rows: Vec<FoundDocument>, needle: &str, user_id: &str) -> Vec<Co
     results
 }
 
-fn snippet_around(text: &str, lowercase_text: &str, match_byte_index: usize, needle_length: usize) -> String {
+fn snippet_around(
+    text: &str,
+    lowercase_text: &str,
+    match_byte_index: usize,
+    needle_length: usize,
+) -> String {
     let match_character_index = lowercase_text[..match_byte_index].chars().count();
     let characters: Vec<char> = text.chars().collect();
     let start = match_character_index.saturating_sub(SNIPPET_CHARACTERS_BEFORE);
-    let end = (match_character_index + needle_length + SNIPPET_CHARACTERS_AFTER).min(characters.len());
+    let end =
+        (match_character_index + needle_length + SNIPPET_CHARACTERS_AFTER).min(characters.len());
     let start = start.min(end);
 
     let body: String = characters[start..end].iter().collect();

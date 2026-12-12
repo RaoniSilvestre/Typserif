@@ -6,17 +6,17 @@ use futures_util::stream::SplitSink;
 use futures_util::{SinkExt, StreamExt};
 use tokio::sync::{oneshot, watch};
 
-use super::inputs::Drafts;
 use super::connection_limits::ConnectionSlot;
+use super::inputs::Drafts;
 use super::messages::{ClientMessage, ServerMessage};
 use super::pages::HeldPages;
 use super::session::{self, CompileSession, PreviewState, Snapshot};
-use super::{changes, LiveTarget, Viewer};
+use super::{LiveTarget, Viewer, changes};
+use crate::AppState;
 use crate::compile::compiler::CompiledDocument;
 use crate::compile::page_marks::{self, MarkRequest};
 use crate::compile::page_text::{self, SelectionBox};
 use crate::compile::positions::{self, Caret};
-use crate::AppState;
 
 const PING_INTERVAL: Duration = Duration::from_secs(30);
 
@@ -44,7 +44,14 @@ struct Connection {
     sent_pages_version: u64,
 }
 
-pub async fn run(socket: WebSocket, state: AppState, target: LiveTarget, viewer: Viewer, slot: ConnectionSlot, mut revoked: oneshot::Receiver<()>) {
+pub async fn run(
+    socket: WebSocket,
+    state: AppState,
+    target: LiveTarget,
+    viewer: Viewer,
+    slot: ConnectionSlot,
+    mut revoked: oneshot::Receiver<()>,
+) {
     let (mut sender, mut receiver) = socket.split();
     let session = session::shared(&state, &target, &viewer);
     let states = session.subscribe();
@@ -100,7 +107,12 @@ async fn send(sender: &mut Sender, message: ServerMessage<'_>) -> bool {
     }
 }
 
-async fn locate<T, F>(slot: &ConnectionSlot, snapshot: &Arc<Snapshot>, path: Option<String>, find: F) -> Option<T>
+async fn locate<T, F>(
+    slot: &ConnectionSlot,
+    snapshot: &Arc<Snapshot>,
+    path: Option<String>,
+    find: F,
+) -> Option<T>
 where
     T: Send + 'static,
     F: FnOnce(&CompiledDocument, String) -> T + Send + 'static,
@@ -157,7 +169,16 @@ impl Connection {
         if !send(sender, update).await {
             return false;
         }
-        if !remaining.is_empty() && !send(sender, ServerMessage::More { version: snapshot.version, pages: remaining }).await {
+        if !remaining.is_empty()
+            && !send(
+                sender,
+                ServerMessage::More {
+                    version: snapshot.version,
+                    pages: remaining,
+                },
+            )
+            .await
+        {
             return false;
         }
         self.send_marks(&snapshot, sender).await
@@ -168,7 +189,10 @@ impl Connection {
             return true;
         }
         let requests = self.marks.clone();
-        let found = locate(&self.slot, snapshot, None, move |compiled, entrypoint| page_marks::mark_positions(compiled, &entrypoint, requests)).await;
+        let found = locate(&self.slot, snapshot, None, move |compiled, entrypoint| {
+            page_marks::mark_positions(compiled, &entrypoint, requests)
+        })
+        .await;
         match found {
             Some(marks) => send(sender, ServerMessage::Marks { marks }).await,
             None => true,
@@ -180,20 +204,36 @@ impl Connection {
             return (None, Vec::new());
         };
         let (offset, anchor) = (cursor.offset, cursor.anchor);
-        locate(&self.slot, snapshot, cursor.path.clone(), move |compiled, path| {
-            let caret = positions::caret(&compiled.world, &compiled.document, &path, offset);
-            let selection = if anchor == offset {
-                Vec::new()
-            } else {
-                page_text::selection_boxes(&compiled.world, &compiled.document, &path, anchor.min(offset), anchor.max(offset))
-            };
-            (caret, selection)
-        })
+        locate(
+            &self.slot,
+            snapshot,
+            cursor.path.clone(),
+            move |compiled, path| {
+                let caret = positions::caret(&compiled.world, &compiled.document, &path, offset);
+                let selection = if anchor == offset {
+                    Vec::new()
+                } else {
+                    page_text::selection_boxes(
+                        &compiled.world,
+                        &compiled.document,
+                        &path,
+                        anchor.min(offset),
+                        anchor.max(offset),
+                    )
+                };
+                (caret, selection)
+            },
+        )
         .await
         .unwrap_or_default()
     }
 
-    async fn move_cursor(&mut self, cursor: Option<Cursor>, edited: bool, sender: &mut Sender) -> bool {
+    async fn move_cursor(
+        &mut self,
+        cursor: Option<Cursor>,
+        edited: bool,
+        sender: &mut Sender,
+    ) -> bool {
         self.cursor = cursor;
         let Some(snapshot) = self.current().filter(|_| self.cursor.is_some()) else {
             return true;
@@ -220,13 +260,29 @@ impl Connection {
             }
             ClientMessage::Jump { seq, path, offset } => {
                 let positions = self
-                    .locate_current(path, move |compiled, path| positions::cursor_positions(&compiled.world, &compiled.document, &path, offset))
+                    .locate_current(path, move |compiled, path| {
+                        positions::cursor_positions(
+                            &compiled.world,
+                            &compiled.document,
+                            &path,
+                            offset,
+                        )
+                    })
                     .await
                     .unwrap_or_default();
                 return send(sender, ServerMessage::Jump { seq, positions }).await;
             }
-            ClientMessage::Cursor { path, offset, anchor, edited } => {
-                let cursor = offset.map(|offset| Cursor { path, offset, anchor: anchor.unwrap_or(offset) });
+            ClientMessage::Cursor {
+                path,
+                offset,
+                anchor,
+                edited,
+            } => {
+                let cursor = offset.map(|offset| Cursor {
+                    path,
+                    offset,
+                    anchor: anchor.unwrap_or(offset),
+                });
                 return self.move_cursor(cursor, edited, sender).await;
             }
             ClientMessage::Marks { mut marks } => {
@@ -236,11 +292,26 @@ impl Connection {
                     return self.send_marks(&snapshot, sender).await;
                 }
             }
-            ClientMessage::Click { seq, page, x, y, search } => {
+            ClientMessage::Click {
+                seq,
+                page,
+                x,
+                y,
+                search,
+            } => {
                 let target = self
                     .locate_current(None, move |compiled, _| match search {
-                        Some(search) => positions::click_target_near(&compiled.world, &compiled.document, page, x, y, search),
-                        None => positions::click_target(&compiled.world, &compiled.document, page, x, y),
+                        Some(search) => positions::click_target_near(
+                            &compiled.world,
+                            &compiled.document,
+                            page,
+                            x,
+                            y,
+                            search,
+                        ),
+                        None => {
+                            positions::click_target(&compiled.world, &compiled.document, page, x, y)
+                        }
                     })
                     .await
                     .flatten();
@@ -266,7 +337,12 @@ impl Connection {
             (Some(files), true) => self.session.set_drafts(files),
             (Some(files), false) => {
                 self.has_drafts = true;
-                self.switch_to(session::private(&self.state, &self.target, &self.viewer, files));
+                self.switch_to(session::private(
+                    &self.state,
+                    &self.target,
+                    &self.viewer,
+                    files,
+                ));
             }
             (None, true) => {
                 self.has_drafts = false;

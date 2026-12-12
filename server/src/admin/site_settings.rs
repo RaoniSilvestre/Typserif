@@ -3,9 +3,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant};
 
+use crate::AppState;
 use crate::cluster::ClusterEvent;
 use crate::db::sql;
-use crate::AppState;
 
 type Settings = Arc<HashMap<String, String>>;
 
@@ -32,9 +32,11 @@ async fn all_settings(state: &AppState) -> Settings {
         return settings;
     }
     let generation = GENERATION.load(Ordering::SeqCst);
-    let rows = sqlx::query_as::<_, (String, String)>(sql("SELECT setting_key, setting_value FROM site_settings"))
-        .fetch_all(&state.db)
-        .await;
+    let rows = sqlx::query_as::<_, (String, String)>(sql(
+        "SELECT setting_key, setting_value FROM site_settings",
+    ))
+    .fetch_all(&state.db)
+    .await;
     let Ok(rows) = rows else {
         return Settings::default();
     };
@@ -56,13 +58,16 @@ pub async fn load_settings(state: &AppState, prefix: &str) -> HashMap<String, St
         .collect()
 }
 
-pub async fn save_settings(state: &AppState, entries: &[(&str, String)]) -> Result<(), sqlx::Error> {
+pub async fn save_settings(
+    state: &AppState,
+    entries: &[(&str, String)],
+) -> Result<(), sqlx::Error> {
     let mut transaction = state.db.begin().await?;
     for (key, value) in entries {
-        sqlx::query(
-            sql("INSERT INTO site_settings (setting_key, setting_value) VALUES ($1, $2) \
-             ON CONFLICT (setting_key) DO UPDATE SET setting_value = excluded.setting_value")
-        )
+        sqlx::query(sql(
+            "INSERT INTO site_settings (setting_key, setting_value) VALUES ($1, $2) \
+             ON CONFLICT (setting_key) DO UPDATE SET setting_value = excluded.setting_value",
+        ))
         .bind(*key)
         .bind(value)
         .execute(&mut *transaction)

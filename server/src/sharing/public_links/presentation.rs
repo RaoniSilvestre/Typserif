@@ -1,16 +1,16 @@
-use axum::extract::{Path, State};
-use axum::http::{header, StatusCode};
-use axum::response::{IntoResponse, Response};
 use axum::Json;
+use axum::extract::{Path, State};
+use axum::http::{StatusCode, header};
+use axum::response::{IntoResponse, Response};
 use axum_extra::extract::cookie::{Cookie, SameSite, SignedCookieJar};
 use serde::{Deserialize, Serialize};
 
-use super::target::{self, record_view, LinkTarget};
-use super::{cache, Format};
+use super::target::{self, LinkTarget, record_view};
+use super::{Format, cache};
+use crate::AppState;
 use crate::accounts::client_info::ClientInfo;
 use crate::accounts::login_guard::LockoutRules;
 use crate::compile::speaker_notes::Note;
-use crate::AppState;
 
 const UNLOCK_COOKIE_PREFIX: &str = "speaker_unlock_";
 const UNLOCK_COOKIE_PATH: &str = "/api/public-links";
@@ -53,9 +53,11 @@ impl IntoResponse for Unavailable {
     fn into_response(self) -> Response {
         match self {
             Self::Missing => not_found(),
-            Self::CannotCompile => {
-                (StatusCode::UNPROCESSABLE_ENTITY, "This document has errors and cannot be compiled right now").into_response()
-            }
+            Self::CannotCompile => (
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "This document has errors and cannot be compiled right now",
+            )
+                .into_response(),
         }
     }
 }
@@ -64,7 +66,10 @@ fn decode(bytes: &[u8]) -> Option<Vec<PublicSlide>> {
     serde_json::from_slice(bytes).ok()
 }
 
-async fn compiled_slides(state: &AppState, link: &LinkTarget) -> Result<Vec<PublicSlide>, Unavailable> {
+async fn compiled_slides(
+    state: &AppState,
+    link: &LinkTarget,
+) -> Result<Vec<PublicSlide>, Unavailable> {
     let key = cache::slides_key(&link.id);
     if let Some(slides) = cache::fresh(&key).and_then(|(_, bytes)| decode(&bytes)) {
         return Ok(slides);
@@ -75,7 +80,9 @@ async fn compiled_slides(state: &AppState, link: &LinkTarget) -> Result<Vec<Publ
         return Ok(slides);
     }
 
-    let input = target::compile_input(state, link).await.ok_or(Unavailable::Missing)?;
+    let input = target::compile_input(state, link)
+        .await
+        .ok_or(Unavailable::Missing)?;
     let fingerprint = cache::fingerprint(&input);
     let previous = cache::latest(&key);
     if let Some((cached_fingerprint, bytes)) = &previous {
@@ -84,7 +91,11 @@ async fn compiled_slides(state: &AppState, link: &LinkTarget) -> Result<Vec<Publ
             return decode(bytes).ok_or(Unavailable::CannotCompile);
         }
     }
-    let fall_back = |previous: Option<(String, Vec<u8>)>| previous.and_then(|(_, bytes)| decode(&bytes)).ok_or(Unavailable::CannotCompile);
+    let fall_back = |previous: Option<(String, Vec<u8>)>| {
+        previous
+            .and_then(|(_, bytes)| decode(&bytes))
+            .ok_or(Unavailable::CannotCompile)
+    };
     if cache::has_failed(&key, &fingerprint) {
         return fall_back(previous);
     }
@@ -96,7 +107,10 @@ async fn compiled_slides(state: &AppState, link: &LinkTarget) -> Result<Vec<Publ
                 .svgs
                 .into_iter()
                 .enumerate()
-                .map(|(index, svg)| PublicSlide { svg, note: notes.get(index).cloned().flatten() })
+                .map(|(index, svg)| PublicSlide {
+                    svg,
+                    note: notes.get(index).cloned().flatten(),
+                })
                 .collect();
             if let Ok(bytes) = serde_json::to_vec(&slides) {
                 cache::remember(&key, &fingerprint, &bytes);
@@ -120,7 +134,8 @@ fn unlock_proof(link: &LinkTarget) -> String {
 }
 
 fn is_unlocked(jar: &SignedCookieJar, link: &LinkTarget) -> bool {
-    jar.get(&unlock_cookie_name(link)).is_some_and(|cookie| cookie.value() == unlock_proof(link))
+    jar.get(&unlock_cookie_name(link))
+        .is_some_and(|cookie| cookie.value() == unlock_proof(link))
 }
 
 fn unlock_cookie(link: &LinkTarget) -> Cookie<'static> {
@@ -146,11 +161,24 @@ pub async fn audience_slides(State(state): State<AppState>, Path(slug): Path<Str
         Err(unavailable) => return unavailable.into_response(),
     };
     record_view(&state, &link.id, Format::Slides).await;
-    let slides = slides.into_iter().map(|slide| PublicSlide { note: None, ..slide }).collect();
-    private_json(Presentation { title: link.title.unwrap_or_default(), slides })
+    let slides = slides
+        .into_iter()
+        .map(|slide| PublicSlide {
+            note: None,
+            ..slide
+        })
+        .collect();
+    private_json(Presentation {
+        title: link.title.unwrap_or_default(),
+        slides,
+    })
 }
 
-pub async fn speaker_slides(State(state): State<AppState>, Path(slug): Path<String>, jar: SignedCookieJar) -> Response {
+pub async fn speaker_slides(
+    State(state): State<AppState>,
+    Path(slug): Path<String>,
+    jar: SignedCookieJar,
+) -> Response {
     let Some(link) = target::find(&state, &slug, Format::Speaker).await else {
         return not_found();
     };
@@ -162,7 +190,10 @@ pub async fn speaker_slides(State(state): State<AppState>, Path(slug): Path<Stri
         Err(unavailable) => return unavailable.into_response(),
     };
     record_view(&state, &link.id, Format::Speaker).await;
-    private_json(Presentation { title: link.title.unwrap_or_default(), slides })
+    private_json(Presentation {
+        title: link.title.unwrap_or_default(),
+        slides,
+    })
 }
 
 pub async fn unlock_speaker(
@@ -176,10 +207,17 @@ pub async fn unlock_speaker(
         .await
         .ok_or((StatusCode::NOT_FOUND, "Public link not found".to_string()))?;
     let attempt_key = format!("{}:{}", link.id, client.ip_address);
-    state.login_guard.ensure_allowed(UNLOCK_SCOPE, &attempt_key, &client.ip_address)?;
+    state
+        .login_guard
+        .ensure_allowed(UNLOCK_SCOPE, &attempt_key, &client.ip_address)?;
     let password_hash = link.speaker_password_hash.clone().unwrap_or_default();
     if !crate::accounts::passwords::verify_password(&payload.password, &password_hash).await {
-        state.login_guard.record_failure(UNLOCK_SCOPE, &attempt_key, &client.ip_address, UNLOCK_ATTEMPT_RULES);
+        state.login_guard.record_failure(
+            UNLOCK_SCOPE,
+            &attempt_key,
+            &client.ip_address,
+            UNLOCK_ATTEMPT_RULES,
+        );
         return Err((StatusCode::UNAUTHORIZED, "Wrong password".to_string()));
     }
     state.login_guard.record_success(UNLOCK_SCOPE, &attempt_key);

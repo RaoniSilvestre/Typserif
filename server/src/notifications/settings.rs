@@ -1,14 +1,14 @@
+use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
-use axum::Json;
 use serde::{Deserialize, Serialize};
 use sqlx::FromRow;
 
 use super::NotificationKind;
+use crate::AppState;
 use crate::accounts::signed_in::SignedInUser;
 use crate::db::sql;
-use crate::drive::organize::item_kind::{require_open, ItemKind};
-use crate::AppState;
+use crate::drive::organize::item_kind::{ItemKind, require_open};
 
 type ApiError = (StatusCode, String);
 
@@ -62,11 +62,23 @@ impl NotificationSettings {
     }
 
     fn validate(&self) -> Result<(), ApiError> {
-        let values = [&self.email_mentions, &self.email_assignments, &self.email_replies, &self.email_comments, &self.email_shares];
-        if values.iter().all(|value| matches!(value.as_str(), "instant" | "daily" | "off")) {
+        let values = [
+            &self.email_mentions,
+            &self.email_assignments,
+            &self.email_replies,
+            &self.email_comments,
+            &self.email_shares,
+        ];
+        if values
+            .iter()
+            .all(|value| matches!(value.as_str(), "instant" | "daily" | "off"))
+        {
             Ok(())
         } else {
-            Err((StatusCode::BAD_REQUEST, "Each choice must be instant, daily or off".to_string()))
+            Err((
+                StatusCode::BAD_REQUEST,
+                "Each choice must be instant, daily or off".to_string(),
+            ))
         }
     }
 }
@@ -87,7 +99,10 @@ pub async fn load(state: &AppState, user_id: &str) -> NotificationSettings {
     .unwrap_or_default()
 }
 
-pub async fn get_settings(State(state): State<AppState>, SignedInUser(user_id): SignedInUser) -> Json<NotificationSettings> {
+pub async fn get_settings(
+    State(state): State<AppState>,
+    SignedInUser(user_id): SignedInUser,
+) -> Json<NotificationSettings> {
     Json(load(&state, &user_id).await)
 }
 
@@ -97,12 +112,14 @@ pub async fn update_settings(
     Json(settings): Json<NotificationSettings>,
 ) -> Result<Json<NotificationSettings>, ApiError> {
     settings.validate()?;
-    let last_digest = sqlx::query_as::<_, (Option<String>,)>(sql("SELECT last_digest_at FROM notification_settings WHERE user_id = $1"))
-        .bind(&user_id)
-        .fetch_optional(&state.db)
-        .await
-        .map_err(internal_error)?
-        .and_then(|(value,)| value);
+    let last_digest = sqlx::query_as::<_, (Option<String>,)>(sql(
+        "SELECT last_digest_at FROM notification_settings WHERE user_id = $1",
+    ))
+    .bind(&user_id)
+    .fetch_optional(&state.db)
+    .await
+    .map_err(internal_error)?
+    .and_then(|(value,)| value);
     sqlx::query(sql("DELETE FROM notification_settings WHERE user_id = $1"))
         .bind(&user_id)
         .execute(&state.db)
@@ -128,7 +145,10 @@ pub async fn update_settings(
 fn mutable_kind(kind: &str) -> Result<ItemKind, ApiError> {
     match ItemKind::parse(kind)? {
         kind @ (ItemKind::Document | ItemKind::Project) => Ok(kind),
-        _ => Err((StatusCode::BAD_REQUEST, "Only documents and projects can be muted".to_string())),
+        _ => Err((
+            StatusCode::BAD_REQUEST,
+            "Only documents and projects can be muted".to_string(),
+        )),
     }
 }
 
@@ -138,7 +158,9 @@ pub async fn get_muted(
     Path((kind, item_id)): Path<(String, String)>,
 ) -> Result<Json<bool>, ApiError> {
     let kind = mutable_kind(&kind)?;
-    Ok(Json(super::is_muted(&state, &user_id, kind.as_str(), &item_id).await))
+    Ok(Json(
+        super::is_muted(&state, &user_id, kind.as_str(), &item_id).await,
+    ))
 }
 
 pub async fn mute(
@@ -149,24 +171,33 @@ pub async fn mute(
     let kind = mutable_kind(&kind)?;
     require_open(&state, kind, &item_id, &user_id).await?;
     unmute_row(&state, &user_id, kind, &item_id).await?;
-    sqlx::query(sql("INSERT INTO muted_items (user_id, item_kind, item_id) VALUES ($1, $2, $3)"))
-        .bind(&user_id)
-        .bind(kind.as_str())
-        .bind(&item_id)
-        .execute(&state.db)
-        .await
-        .map_err(internal_error)?;
+    sqlx::query(sql(
+        "INSERT INTO muted_items (user_id, item_kind, item_id) VALUES ($1, $2, $3)",
+    ))
+    .bind(&user_id)
+    .bind(kind.as_str())
+    .bind(&item_id)
+    .execute(&state.db)
+    .await
+    .map_err(internal_error)?;
     Ok(StatusCode::NO_CONTENT)
 }
 
-async fn unmute_row(state: &AppState, user_id: &str, kind: ItemKind, item_id: &str) -> Result<(), ApiError> {
-    sqlx::query(sql("DELETE FROM muted_items WHERE user_id = $1 AND item_kind = $2 AND item_id = $3"))
-        .bind(user_id)
-        .bind(kind.as_str())
-        .bind(item_id)
-        .execute(&state.db)
-        .await
-        .map_err(internal_error)?;
+async fn unmute_row(
+    state: &AppState,
+    user_id: &str,
+    kind: ItemKind,
+    item_id: &str,
+) -> Result<(), ApiError> {
+    sqlx::query(sql(
+        "DELETE FROM muted_items WHERE user_id = $1 AND item_kind = $2 AND item_id = $3",
+    ))
+    .bind(user_id)
+    .bind(kind.as_str())
+    .bind(item_id)
+    .execute(&state.db)
+    .await
+    .map_err(internal_error)?;
     Ok(())
 }
 

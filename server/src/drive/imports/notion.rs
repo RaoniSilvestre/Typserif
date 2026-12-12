@@ -1,8 +1,8 @@
 use axum::http::StatusCode;
 
+use crate::drive::projects::zip_import::ArchiveFile;
 use crate::drive::projects::zip_import::archive;
 use crate::drive::projects::zip_import::policy::ZipImportPolicy;
-use crate::drive::projects::zip_import::ArchiveFile;
 
 type ApiError = (StatusCode, String);
 
@@ -31,7 +31,9 @@ fn fix_image_paths(typst: &str) -> String {
     let mut rest = typst;
     while let Some(start) = rest.find(IMAGE_CALL) {
         let path_start = start + IMAGE_CALL.len();
-        let Some(length) = rest[path_start..].find('"') else { break };
+        let Some(length) = rest[path_start..].find('"') else {
+            break;
+        };
         output.push_str(&rest[..path_start]);
         output.push_str(&percent_decoded(&rest[path_start..path_start + length]));
         rest = &rest[path_start + length..];
@@ -42,7 +44,10 @@ fn fix_image_paths(typst: &str) -> String {
 
 fn unpack_all(bytes: Vec<u8>, policy: &ZipImportPolicy) -> Result<Vec<ArchiveFile>, ApiError> {
     let files = archive::unpack(bytes, policy)?;
-    let only_archives = !files.is_empty() && files.iter().all(|file| file.path.to_lowercase().ends_with(".zip"));
+    let only_archives = !files.is_empty()
+        && files
+            .iter()
+            .all(|file| file.path.to_lowercase().ends_with(".zip"));
     if !only_archives {
         return Ok(files);
     }
@@ -57,10 +62,18 @@ fn depth(path: &str) -> usize {
     path.matches('/').count()
 }
 
-pub async fn project_files(bytes: Vec<u8>, policy: ZipImportPolicy) -> Result<(Vec<ArchiveFile>, String), ApiError> {
+pub async fn project_files(
+    bytes: Vec<u8>,
+    policy: ZipImportPolicy,
+) -> Result<(Vec<ArchiveFile>, String), ApiError> {
     let files = tokio::task::spawn_blocking(move || unpack_all(bytes, &policy))
         .await
-        .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "The archive could not be unpacked".to_string()))??;
+        .map_err(|_| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "The archive could not be unpacked".to_string(),
+            )
+        })??;
     let mut converted = Vec::with_capacity(files.len());
     let mut pages = Vec::new();
     for file in files {
@@ -71,10 +84,16 @@ pub async fn project_files(bytes: Vec<u8>, policy: ZipImportPolicy) -> Result<(V
         let typst = crate::compile::pandoc::convert("gfm", "typst", file.data).await?;
         let path = format!("{stem}.typ");
         pages.push(path.clone());
-        converted.push(ArchiveFile { path, data: fix_image_paths(&String::from_utf8_lossy(&typst)).into_bytes() });
+        converted.push(ArchiveFile {
+            path,
+            data: fix_image_paths(&String::from_utf8_lossy(&typst)).into_bytes(),
+        });
     }
     if pages.is_empty() {
-        return Err((StatusCode::BAD_REQUEST, "This ZIP has no Markdown pages. Export from Notion as Markdown and CSV.".to_string()));
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "This ZIP has no Markdown pages. Export from Notion as Markdown and CSV.".to_string(),
+        ));
     }
     pages.sort_by_key(|path| (depth(path), path.to_lowercase()));
     Ok((converted, pages[0].clone()))
@@ -87,6 +106,9 @@ mod tests {
     #[test]
     fn decodes_image_paths_only() {
         let typst = "See 50%25 #image(\"My%20Page/photo%20one.png\") here";
-        assert_eq!(fix_image_paths(typst), "See 50%25 #image(\"My Page/photo one.png\") here");
+        assert_eq!(
+            fix_image_paths(typst),
+            "See 50%25 #image(\"My Page/photo one.png\") here"
+        );
     }
 }

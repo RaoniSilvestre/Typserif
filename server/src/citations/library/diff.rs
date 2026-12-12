@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::store::ReferenceItem;
-use crate::citations::csl::{base_key, CslItem};
+use crate::citations::csl::{CslItem, base_key};
 
 const COMPARED_FIELDS: &[(&str, &str)] = &[
     ("type", "Type"),
@@ -78,9 +78,18 @@ fn people_text(value: &Value) -> String {
             people
                 .iter()
                 .map(|person| {
-                    let family = person.get("family").and_then(Value::as_str).unwrap_or_default();
-                    let given = person.get("given").and_then(Value::as_str).unwrap_or_default();
-                    let literal = person.get("literal").and_then(Value::as_str).unwrap_or_default();
+                    let family = person
+                        .get("family")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default();
+                    let given = person
+                        .get("given")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default();
+                    let literal = person
+                        .get("literal")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default();
                     if !literal.is_empty() {
                         literal.to_string()
                     } else if given.is_empty() {
@@ -97,7 +106,11 @@ fn people_text(value: &Value) -> String {
 
 fn date_text(value: &Value) -> String {
     let Some(parts) = value.pointer("/date-parts/0").and_then(Value::as_array) else {
-        return value.get("raw").and_then(Value::as_str).unwrap_or_default().to_string();
+        return value
+            .get("raw")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string();
     };
     parts
         .iter()
@@ -111,7 +124,9 @@ fn date_text(value: &Value) -> String {
 }
 
 pub fn field_text(csl: &Value, field: &str) -> String {
-    let Some(value) = csl.get(field) else { return String::new() };
+    let Some(value) = csl.get(field) else {
+        return String::new();
+    };
     let text = match field {
         "author" | "editor" => people_text(value),
         "issued" => date_text(value),
@@ -125,30 +140,53 @@ pub fn field_text(csl: &Value, field: &str) -> String {
 }
 
 fn normalized(text: &str) -> String {
-    text.chars().filter(|character| character.is_alphanumeric()).flat_map(char::to_lowercase).collect()
+    text.chars()
+        .filter(|character| character.is_alphanumeric())
+        .flat_map(char::to_lowercase)
+        .collect()
 }
 
 fn title_and_year(csl: &Value) -> Option<String> {
     let title = normalized(&field_text(csl, "title"));
-    (!title.is_empty()).then(|| format!("{title}:{}", field_text(csl, "issued").split('-').next().unwrap_or_default()))
+    (!title.is_empty()).then(|| {
+        format!(
+            "{title}:{}",
+            field_text(csl, "issued")
+                .split('-')
+                .next()
+                .unwrap_or_default()
+        )
+    })
 }
 
 fn doi(csl: &Value) -> Option<String> {
     let doi = field_text(csl, "DOI").to_lowercase();
-    let doi = doi.trim_start_matches("https://doi.org/").trim_start_matches("http://dx.doi.org/").to_string();
+    let doi = doi
+        .trim_start_matches("https://doi.org/")
+        .trim_start_matches("http://dx.doi.org/")
+        .to_string();
     (!doi.is_empty()).then_some(doi)
 }
 
-fn find_match<'a>(library: &'a [ReferenceItem], used: &HashSet<String>, incoming: &Incoming) -> Option<&'a ReferenceItem> {
+fn find_match<'a>(
+    library: &'a [ReferenceItem],
+    used: &HashSet<String>,
+    incoming: &Incoming,
+) -> Option<&'a ReferenceItem> {
     let available = || library.iter().filter(move |item| !used.contains(&item.id));
     if let Some(zotero) = &incoming.zotero {
-        let found = available().find(|item| item.zotero_library.as_deref() == Some(zotero.library.as_str()) && item.zotero_key.as_deref() == Some(zotero.key.as_str()));
+        let found = available().find(|item| {
+            item.zotero_library.as_deref() == Some(zotero.library.as_str())
+                && item.zotero_key.as_deref() == Some(zotero.key.as_str())
+        });
         if found.is_some() {
             return found;
         }
     }
     if let Some(doi) = doi(&incoming.csl) {
-        if let Some(found) = available().find(|item| self::doi(&item.csl).as_deref() == Some(doi.as_str())) {
+        if let Some(found) =
+            available().find(|item| self::doi(&item.csl).as_deref() == Some(doi.as_str()))
+        {
             return Some(found);
         }
     }
@@ -167,23 +205,42 @@ fn changes(library: &Value, incoming: &Value) -> Vec<FieldChange> {
         .filter_map(|(field, label)| {
             let new_text = field_text(incoming, field);
             let old_text = field_text(library, field);
-            (!new_text.is_empty() && new_text != old_text).then_some(FieldChange { field, label, library: old_text, incoming: new_text })
+            (!new_text.is_empty() && new_text != old_text).then_some(FieldChange {
+                field,
+                label,
+                library: old_text,
+                incoming: new_text,
+            })
         })
         .collect()
 }
 
-pub fn diff(library: &[ReferenceItem], incoming: Vec<Incoming>, removed_from_zotero_library: Option<&str>) -> Diff {
+pub fn diff(
+    library: &[ReferenceItem],
+    incoming: Vec<Incoming>,
+    removed_from_zotero_library: Option<&str>,
+) -> Diff {
     let mut used = HashSet::new();
     let mut entries = Vec::with_capacity(incoming.len());
     for item in incoming {
-        let title = CslItem::new(&item.csl).text("title").unwrap_or_else(|| "Untitled".to_string());
+        let title = CslItem::new(&item.csl)
+            .text("title")
+            .unwrap_or_else(|| "Untitled".to_string());
         let entry = match find_match(library, &used, &item) {
             Some(existing) => {
                 used.insert(existing.id.clone());
                 let changes = changes(&existing.csl, &item.csl);
-                let zotero_moved = item.zotero.as_ref().is_some_and(|zotero| existing.zotero_version != Some(zotero.version)) && changes.is_empty();
+                let zotero_moved = item
+                    .zotero
+                    .as_ref()
+                    .is_some_and(|zotero| existing.zotero_version != Some(zotero.version))
+                    && changes.is_empty();
                 DiffEntry {
-                    status: if changes.is_empty() && !zotero_moved { "unchanged" } else { "changed" },
+                    status: if changes.is_empty() && !zotero_moved {
+                        "unchanged"
+                    } else {
+                        "changed"
+                    },
                     title,
                     citation_key: existing.citation_key.clone(),
                     item_id: Some(existing.id.clone()),
@@ -191,7 +248,14 @@ pub fn diff(library: &[ReferenceItem], incoming: Vec<Incoming>, removed_from_zot
                     incoming: item,
                 }
             }
-            None => DiffEntry { status: "new", title, citation_key: base_key(&CslItem::new(&item.csl)), item_id: None, changes: Vec::new(), incoming: item },
+            None => DiffEntry {
+                status: "new",
+                title,
+                citation_key: base_key(&CslItem::new(&item.csl)),
+                item_id: None,
+                changes: Vec::new(),
+                incoming: item,
+            },
         };
         entries.push(entry);
     }
@@ -199,10 +263,14 @@ pub fn diff(library: &[ReferenceItem], incoming: Vec<Incoming>, removed_from_zot
     let removed = match removed_from_zotero_library {
         Some(zotero_library) => library
             .iter()
-            .filter(|item| item.zotero_library.as_deref() == Some(zotero_library) && !used.contains(&item.id))
+            .filter(|item| {
+                item.zotero_library.as_deref() == Some(zotero_library) && !used.contains(&item.id)
+            })
             .map(|item| RemovedEntry {
                 item_id: item.id.clone(),
-                title: CslItem::new(&item.csl).text("title").unwrap_or_else(|| "Untitled".to_string()),
+                title: CslItem::new(&item.csl)
+                    .text("title")
+                    .unwrap_or_else(|| "Untitled".to_string()),
                 citation_key: item.citation_key.clone(),
             })
             .collect(),
@@ -227,10 +295,15 @@ pub fn merged(existing: &Value, incoming: &Value) -> Value {
 mod tests {
     use serde_json::json;
 
-    use super::{diff, Incoming, ZoteroReference};
+    use super::{Incoming, ZoteroReference, diff};
     use crate::citations::library::store::ReferenceItem;
 
-    fn stored(id: &str, key: &str, csl: serde_json::Value, zotero_key: Option<&str>) -> ReferenceItem {
+    fn stored(
+        id: &str,
+        key: &str,
+        csl: serde_json::Value,
+        zotero_key: Option<&str>,
+    ) -> ReferenceItem {
         ReferenceItem {
             id: id.to_string(),
             citation_key: key.to_string(),
@@ -245,23 +318,58 @@ mod tests {
     }
 
     fn incoming(csl: serde_json::Value, zotero_key: Option<&str>, version: i64) -> Incoming {
-        Incoming { csl, zotero: zotero_key.map(|key| ZoteroReference { library: "users/1".to_string(), key: key.to_string(), version }) }
+        Incoming {
+            csl,
+            zotero: zotero_key.map(|key| ZoteroReference {
+                library: "users/1".to_string(),
+                key: key.to_string(),
+                version,
+            }),
+        }
     }
 
     #[test]
     fn finds_new_changed_unchanged_and_removed_items() {
         let library = vec![
-            stored("a", "lecun2015", json!({ "title": "Deep learning", "DOI": "10.1038/nature14539", "volume": "521" }), None),
-            stored("b", "smith2020", json!({ "title": "Old title" }), Some("Z1")),
-            stored("c", "gone2019", json!({ "title": "Removed in Zotero" }), Some("Z9")),
-            stored("d", "same2021", json!({ "title": "Same paper", "issued": { "date-parts": [[2021]] } }), None),
+            stored(
+                "a",
+                "lecun2015",
+                json!({ "title": "Deep learning", "DOI": "10.1038/nature14539", "volume": "521" }),
+                None,
+            ),
+            stored(
+                "b",
+                "smith2020",
+                json!({ "title": "Old title" }),
+                Some("Z1"),
+            ),
+            stored(
+                "c",
+                "gone2019",
+                json!({ "title": "Removed in Zotero" }),
+                Some("Z9"),
+            ),
+            stored(
+                "d",
+                "same2021",
+                json!({ "title": "Same paper", "issued": { "date-parts": [[2021]] } }),
+                None,
+            ),
         ];
         let result = diff(
             &library,
             vec![
-                incoming(json!({ "title": "Deep Learning", "DOI": "https://doi.org/10.1038/NATURE14539", "volume": "521" }), None, 0),
+                incoming(
+                    json!({ "title": "Deep Learning", "DOI": "https://doi.org/10.1038/NATURE14539", "volume": "521" }),
+                    None,
+                    0,
+                ),
                 incoming(json!({ "title": "New title" }), Some("Z1"), 4),
-                incoming(json!({ "title": "Same paper", "issued": { "date-parts": [[2021]] } }), None, 0),
+                incoming(
+                    json!({ "title": "Same paper", "issued": { "date-parts": [[2021]] } }),
+                    None,
+                    0,
+                ),
                 incoming(json!({ "title": "Brand new" }), None, 0),
             ],
             Some("users/1"),

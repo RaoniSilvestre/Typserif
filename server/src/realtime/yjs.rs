@@ -11,14 +11,14 @@ use yrs::updates::decoder::Decode;
 use yrs::{Doc, ReadTxn, StateVector, Transact, Update};
 use yrs_axum::broadcast::BroadcastGroup;
 
+use crate::AppState;
+use crate::db::sql;
+use crate::desktop::devices::{DeviceEvent, notify_devices_of_save};
 use crate::realtime::connection::{self, ClientConnection, Ending};
 use crate::realtime::presence::PresenceGuard;
 use crate::realtime::{relay, rooms};
 use crate::sharing::access::{self, AccessRole, Resource};
 use crate::sharing::live_sessions::{ConnectionLogin, LiveClient};
-use crate::desktop::devices::{notify_devices_of_save, DeviceEvent};
-use crate::AppState;
-use crate::db::sql;
 
 struct YjsSaveTarget {
     room_id: String,
@@ -37,19 +37,28 @@ struct YjsRoom {
 const AUTOSAVE_INTERVAL_SECONDS: u64 = 5;
 
 fn project_of_room(room_id: &str) -> Option<&str> {
-    room_id.strip_prefix("project:")?.split_once(':').map(|(project_id, _)| project_id)
+    room_id
+        .strip_prefix("project:")?
+        .split_once(':')
+        .map(|(project_id, _)| project_id)
 }
 
-async fn resolve_room(state: &AppState, room_id: &str, user_id: &Option<String>) -> Option<YjsRoom> {
+async fn resolve_room(
+    state: &AppState,
+    room_id: &str,
+    user_id: &Option<String>,
+) -> Option<YjsRoom> {
     if let Some(rest) = room_id.strip_prefix("project:") {
         let (project_id, file_id) = rest.split_once(':')?;
         let (project, role) = access::project_access(state, project_id, user_id).await?;
-        sqlx::query_as::<_, (String,)>(sql("SELECT id FROM project_files WHERE id = $1 AND project_id = $2"))
-            .bind(file_id)
-            .bind(project_id)
-            .fetch_optional(&state.db)
-            .await
-            .ok()??;
+        sqlx::query_as::<_, (String,)>(sql(
+            "SELECT id FROM project_files WHERE id = $1 AND project_id = $2",
+        ))
+        .bind(file_id)
+        .bind(project_id)
+        .fetch_optional(&state.db)
+        .await
+        .ok()??;
 
         return Some(YjsRoom {
             resource: Resource::Project(project_id.to_string()),
@@ -109,15 +118,25 @@ async fn save_content(state: &AppState, target: &YjsSaveTarget, content: &[u8]) 
 
     let editor = crate::drive::activity::live_editor(&target.room_id);
     match &target.project_id {
-        Some(project_id) => crate::drive::activity::mark_project_edited(state, project_id, editor.as_deref()).await,
-        None => crate::drive::activity::mark_document_edited(state, &target.row_id, editor.as_deref()).await,
+        Some(project_id) => {
+            crate::drive::activity::mark_project_edited(state, project_id, editor.as_deref()).await
+        }
+        None => {
+            crate::drive::activity::mark_document_edited(state, &target.row_id, editor.as_deref())
+                .await
+        }
     }
     notify_devices_of_save(state, &target.owner_id, target.event.clone()).await;
     true
 }
 
 async fn encoded_content(awareness: &RwLock<Awareness>) -> Vec<u8> {
-    awareness.read().await.doc().transact().encode_state_as_update_v1(&StateVector::default())
+    awareness
+        .read()
+        .await
+        .doc()
+        .transact()
+        .encode_state_as_update_v1(&StateVector::default())
 }
 
 async fn changed_content(awareness: &RwLock<Awareness>, saved_content: &[u8]) -> Option<Vec<u8>> {
@@ -127,7 +146,8 @@ async fn changed_content(awareness: &RwLock<Awareness>, saved_content: &[u8]) ->
 
 fn spawn_autosave(state: AppState, awareness: Arc<RwLock<Awareness>>, target: YjsSaveTarget) {
     tokio::spawn(async move {
-        let mut interval = tokio::time::interval(std::time::Duration::from_secs(AUTOSAVE_INTERVAL_SECONDS));
+        let mut interval =
+            tokio::time::interval(std::time::Duration::from_secs(AUTOSAVE_INTERVAL_SECONDS));
         let mut saved_content = encoded_content(&awareness).await;
         loop {
             interval.tick().await;
@@ -147,7 +167,11 @@ fn spawn_autosave(state: AppState, awareness: Arc<RwLock<Awareness>>, target: Yj
     });
 }
 
-async fn join_room(state: &AppState, room_id: &str, save_target: YjsSaveTarget) -> Arc<BroadcastGroup> {
+async fn join_room(
+    state: &AppState,
+    room_id: &str,
+    save_target: YjsSaveTarget,
+) -> Arc<BroadcastGroup> {
     if let Some(broadcast) = rooms::join_existing(state, room_id).await {
         return broadcast;
     }
@@ -178,12 +202,20 @@ pub async fn yjs_handler(
 ) -> Response {
     let (user_id, device_token_id) = crate::desktop::socket_user(&state, &jar, &params).await;
 
-    let YjsRoom { resource, role, save_target } = match resolve_room(&state, &room_id, &user_id).await {
+    let YjsRoom {
+        resource,
+        role,
+        save_target,
+    } = match resolve_room(&state, &room_id, &user_id).await {
         Some(room) => room,
         None => return access::forbidden().into_response(),
     };
     let username = match &user_id {
-        Some(id) => crate::accounts::lookup::user_by_id(&state, id).await.ok().flatten().map(|user| user.username),
+        Some(id) => crate::accounts::lookup::user_by_id(&state, id)
+            .await
+            .ok()
+            .flatten()
+            .map(|user| user.username),
         None => None,
     };
 
@@ -214,8 +246,18 @@ pub async fn yjs_handler(
 
         if let Some(editor_id) = user_id.as_deref().filter(|_| served.edited) {
             match project_of_room(&room_id) {
-                Some(project_id) => crate::drive::projects::versions::save_when_leaving(&state, project_id, editor_id).await,
-                None => crate::drive::documents::versions::save_when_leaving(&state, &room_id, editor_id).await,
+                Some(project_id) => {
+                    crate::drive::projects::versions::save_when_leaving(
+                        &state, project_id, editor_id,
+                    )
+                    .await
+                }
+                None => {
+                    crate::drive::documents::versions::save_when_leaving(
+                        &state, &room_id, editor_id,
+                    )
+                    .await
+                }
             }
         }
         rooms::leave(&state, &room_id).await;

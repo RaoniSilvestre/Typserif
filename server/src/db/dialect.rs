@@ -12,9 +12,13 @@ impl Dialect {
             Some("sqlite") => Self::Sqlite,
             Some("postgres") => Self::Postgres,
             Some("mysql") | Some("mariadb") => Self::Mysql,
-            Some(other) => panic!("Unknown DB_TYPE '{other}'. Expected 'sqlite', 'postgres', 'mysql' or 'mariadb'."),
+            Some(other) => panic!(
+                "Unknown DB_TYPE '{other}'. Expected 'sqlite', 'postgres', 'mysql' or 'mariadb'."
+            ),
             None if database_url.starts_with("sqlite") => Self::Sqlite,
-            None if database_url.starts_with("mysql") || database_url.starts_with("mariadb") => Self::Mysql,
+            None if database_url.starts_with("mysql") || database_url.starts_with("mariadb") => {
+                Self::Mysql
+            }
             None => Self::Postgres,
         }
     }
@@ -67,22 +71,32 @@ impl Dialect {
     pub fn table_exists_query(self) -> &'static str {
         match self {
             Self::Sqlite => "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = $1",
-            Self::Postgres => "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = current_schema() AND table_name = $1",
-            Self::Mysql => "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = ?",
+            Self::Postgres => {
+                "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = current_schema() AND table_name = $1"
+            }
+            Self::Mysql => {
+                "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = ?"
+            }
         }
     }
 
     pub fn column_names_query(self) -> &'static str {
         match self {
             Self::Sqlite => "SELECT name FROM pragma_table_info($1)",
-            Self::Postgres => "SELECT CAST(column_name AS TEXT) FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = $1",
-            Self::Mysql => "SELECT CAST(column_name AS CHAR) FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = ?",
+            Self::Postgres => {
+                "SELECT CAST(column_name AS TEXT) FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = $1"
+            }
+            Self::Mysql => {
+                "SELECT CAST(column_name AS CHAR) FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = ?"
+            }
         }
     }
 
     pub fn index_exists_query(self) -> Option<&'static str> {
         match self {
-            Self::Mysql => Some("SELECT COUNT(*) FROM information_schema.statistics WHERE table_schema = DATABASE() AND index_name = ?"),
+            Self::Mysql => Some(
+                "SELECT COUNT(*) FROM information_schema.statistics WHERE table_schema = DATABASE() AND index_name = ?",
+            ),
             Self::Sqlite | Self::Postgres => None,
         }
     }
@@ -118,7 +132,10 @@ impl Dialect {
         let Some(rest) = rendered.strip_prefix("TEXT") else {
             return rendered;
         };
-        let needs_length = is_key || ["PRIMARY KEY", "UNIQUE", "REFERENCES", "DEFAULT"].iter().any(|word| rest.contains(word));
+        let needs_length = is_key
+            || ["PRIMARY KEY", "UNIQUE", "REFERENCES", "DEFAULT"]
+                .iter()
+                .any(|word| rest.contains(word));
         if needs_length {
             format!("VARCHAR(255){rest}")
         } else {

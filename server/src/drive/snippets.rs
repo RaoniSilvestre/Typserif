@@ -1,14 +1,14 @@
+use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
-use axum::Json;
 use serde::{Deserialize, Serialize};
 use sqlx::FromRow;
 use uuid::Uuid;
 
+use crate::AppState;
 use crate::accounts::signed_in::SignedInUser;
 use crate::db::sql;
 use crate::teams::membership;
-use crate::AppState;
 
 type ApiError = (StatusCode, String);
 
@@ -68,13 +68,19 @@ fn clean(request: &SnippetRequest) -> Result<CleanSnippet, ApiError> {
     let name = request.name.trim().to_string();
     let shortcut = request.shortcut.trim().to_lowercase();
     if name.is_empty() || name.chars().count() > MAX_NAME_LENGTH {
-        return Err(bad_request(format!("Names are 1 to {MAX_NAME_LENGTH} characters")));
+        return Err(bad_request(format!(
+            "Names are 1 to {MAX_NAME_LENGTH} characters"
+        )));
     }
     let shortcut_is_valid = !shortcut.is_empty()
         && shortcut.chars().count() <= MAX_SHORTCUT_LENGTH
-        && shortcut.chars().all(|character| character.is_ascii_alphanumeric() || character == '-' || character == '_');
+        && shortcut.chars().all(|character| {
+            character.is_ascii_alphanumeric() || character == '-' || character == '_'
+        });
     if !shortcut_is_valid {
-        return Err(bad_request(format!("Shortcuts are 1 to {MAX_SHORTCUT_LENGTH} letters, digits, - or _")));
+        return Err(bad_request(format!(
+            "Shortcuts are 1 to {MAX_SHORTCUT_LENGTH} letters, digits, - or _"
+        )));
     }
     if request.body.trim().is_empty() || request.body.len() > MAX_BODY_LENGTH {
         return Err(bad_request("The snippet text is empty or too long"));
@@ -82,11 +88,19 @@ fn clean(request: &SnippetRequest) -> Result<CleanSnippet, ApiError> {
     if !LANGUAGES.contains(&request.language.as_str()) {
         return Err(bad_request("Language must be any, typst or latex"));
     }
-    Ok(CleanSnippet { name, shortcut, body: request.body.clone(), language: request.language.clone() })
+    Ok(CleanSnippet {
+        name,
+        shortcut,
+        body: request.body.clone(),
+        language: request.language.clone(),
+    })
 }
 
 async fn can_edit_account(state: &AppState, account_id: &str, user_id: &str) -> bool {
-    account_id == user_id || membership(state, account_id, user_id).await.is_some_and(|role| role.can_change_content())
+    account_id == user_id
+        || membership(state, account_id, user_id)
+            .await
+            .is_some_and(|role| role.can_change_content())
 }
 
 async fn team_names(state: &AppState, user_id: &str) -> Result<Vec<(String, String)>, ApiError> {
@@ -109,9 +123,17 @@ async fn rows_for(state: &AppState, account_id: &str) -> Result<Vec<SnippetRow>,
     .map_err(internal_error)
 }
 
-pub async fn list_snippets(State(state): State<AppState>, SignedInUser(user_id): SignedInUser) -> Result<Json<Vec<SnippetView>>, ApiError> {
+pub async fn list_snippets(
+    State(state): State<AppState>,
+    SignedInUser(user_id): SignedInUser,
+) -> Result<Json<Vec<SnippetView>>, ApiError> {
     let mut accounts = vec![(user_id.clone(), None)];
-    accounts.extend(team_names(&state, &user_id).await?.into_iter().map(|(id, name)| (id, Some(name))));
+    accounts.extend(
+        team_names(&state, &user_id)
+            .await?
+            .into_iter()
+            .map(|(id, name)| (id, Some(name))),
+    );
 
     let mut snippets = Vec::new();
     for (account_id, owner_name) in accounts {
@@ -148,17 +170,28 @@ pub async fn create_snippet(
     Json(request): Json<SnippetRequest>,
 ) -> Result<StatusCode, ApiError> {
     let snippet = clean(&request)?;
-    let account_id = request.account_id.clone().filter(|id| !id.is_empty()).unwrap_or_else(|| user_id.clone());
+    let account_id = request
+        .account_id
+        .clone()
+        .filter(|id| !id.is_empty())
+        .unwrap_or_else(|| user_id.clone());
     if !can_edit_account(&state, &account_id, &user_id).await {
-        return Err((StatusCode::FORBIDDEN, "You cannot add snippets there".to_string()));
+        return Err((
+            StatusCode::FORBIDDEN,
+            "You cannot add snippets there".to_string(),
+        ));
     }
-    let (count,) = sqlx::query_as::<_, (i64,)>(sql("SELECT CAST(COUNT(*) AS BIGINT) FROM snippets WHERE account_id = $1"))
-        .bind(&account_id)
-        .fetch_one(&state.db)
-        .await
-        .map_err(internal_error)?;
+    let (count,) = sqlx::query_as::<_, (i64,)>(sql(
+        "SELECT CAST(COUNT(*) AS BIGINT) FROM snippets WHERE account_id = $1",
+    ))
+    .bind(&account_id)
+    .fetch_one(&state.db)
+    .await
+    .map_err(internal_error)?;
     if count >= MAX_PER_ACCOUNT {
-        return Err(bad_request(format!("There can be up to {MAX_PER_ACCOUNT} snippets")));
+        return Err(bad_request(format!(
+            "There can be up to {MAX_PER_ACCOUNT} snippets"
+        )));
     }
     sqlx::query(sql(
         "INSERT INTO snippets (id, account_id, name, shortcut, body, language, created_by, updated_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
@@ -186,7 +219,10 @@ pub async fn update_snippet(
     let snippet = clean(&request)?;
     let account_id = owning_account(&state, &snippet_id).await?;
     if !can_edit_account(&state, &account_id, &user_id).await {
-        return Err((StatusCode::FORBIDDEN, "You cannot change this snippet".to_string()));
+        return Err((
+            StatusCode::FORBIDDEN,
+            "You cannot change this snippet".to_string(),
+        ));
     }
     sqlx::query(sql("UPDATE snippets SET name = $1, shortcut = $2, body = $3, language = $4, updated_at = $5 WHERE id = $6"))
         .bind(&snippet.name)
@@ -201,10 +237,17 @@ pub async fn update_snippet(
     Ok(StatusCode::NO_CONTENT)
 }
 
-pub async fn delete_snippet(State(state): State<AppState>, SignedInUser(user_id): SignedInUser, Path(snippet_id): Path<String>) -> Result<StatusCode, ApiError> {
+pub async fn delete_snippet(
+    State(state): State<AppState>,
+    SignedInUser(user_id): SignedInUser,
+    Path(snippet_id): Path<String>,
+) -> Result<StatusCode, ApiError> {
     let account_id = owning_account(&state, &snippet_id).await?;
     if !can_edit_account(&state, &account_id, &user_id).await {
-        return Err((StatusCode::FORBIDDEN, "You cannot delete this snippet".to_string()));
+        return Err((
+            StatusCode::FORBIDDEN,
+            "You cannot delete this snippet".to_string(),
+        ));
     }
     sqlx::query(sql("DELETE FROM snippets WHERE id = $1"))
         .bind(&snippet_id)

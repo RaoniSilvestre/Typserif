@@ -1,14 +1,14 @@
+use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
-use axum::Json;
 use serde::Serialize;
 
+use crate::AppState;
 use crate::accounts::signed_in::SignedInUser;
 use crate::db::sql_owned;
-use crate::drive::projects::project_role;
 use crate::drive::models::{Document, Project};
+use crate::drive::projects::project_role;
 use crate::sharing::access::document_role;
-use crate::AppState;
 
 type ApiError = (StatusCode, String);
 
@@ -23,7 +23,10 @@ impl StarKind {
         match kind {
             "document" => Ok(Self::Document),
             "project" => Ok(Self::Project),
-            _ => Err((StatusCode::BAD_REQUEST, "Only documents and projects can be starred".to_string())),
+            _ => Err((
+                StatusCode::BAD_REQUEST,
+                "Only documents and projects can be starred".to_string(),
+            )),
         }
     }
 
@@ -52,7 +55,11 @@ fn internal_error(error: impl ToString) -> ApiError {
     crate::http::server_errors::hidden(error)
 }
 
-async fn starred_ids(state: &AppState, kind: StarKind, user_id: &str) -> Result<Vec<String>, ApiError> {
+async fn starred_ids(
+    state: &AppState,
+    kind: StarKind,
+    user_id: &str,
+) -> Result<Vec<String>, ApiError> {
     let query = format!(
         "SELECT {column} FROM {table} WHERE user_id = $1 ORDER BY created_at DESC",
         column = kind.item_column(),
@@ -74,7 +81,12 @@ async fn has_access(state: &AppState, kind: StarKind, item_id: &str, user_id: &s
     }
 }
 
-async fn remove_star(state: &AppState, kind: StarKind, item_id: &str, user_id: &str) -> Result<(), ApiError> {
+async fn remove_star(
+    state: &AppState,
+    kind: StarKind,
+    item_id: &str,
+    user_id: &str,
+) -> Result<(), ApiError> {
     let query = format!(
         "DELETE FROM {table} WHERE user_id = $1 AND {column} = $2",
         table = kind.table(),
@@ -108,7 +120,10 @@ pub async fn starred_items(state: &AppState, user_id: &str) -> Result<StarredIte
         }
     }
 
-    Ok(StarredItems { documents, projects })
+    Ok(StarredItems {
+        documents,
+        projects,
+    })
 }
 
 pub async fn list_starred(

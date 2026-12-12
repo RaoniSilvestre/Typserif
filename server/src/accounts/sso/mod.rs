@@ -1,8 +1,8 @@
-pub mod handlers;
 mod github;
-pub mod ldap;
+pub mod handlers;
 mod http;
 mod identities;
+pub mod ldap;
 mod linking;
 mod oidc;
 mod state_cookie;
@@ -56,7 +56,10 @@ pub struct SsoRegistry {
 }
 
 fn env_value(name: &str) -> Option<String> {
-    std::env::var(name).ok().map(|value| value.trim().to_string()).filter(|value| !value.is_empty())
+    std::env::var(name)
+        .ok()
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
 }
 
 fn env_flag(name: &str) -> bool {
@@ -72,7 +75,10 @@ fn title_case(id: &str) -> String {
 }
 
 fn is_valid_id(id: &str) -> bool {
-    !id.is_empty() && id.chars().all(|character| character.is_ascii_lowercase() || character.is_ascii_digit() || character == '-')
+    !id.is_empty()
+        && id.chars().all(|character| {
+            character.is_ascii_lowercase() || character.is_ascii_digit() || character == '-'
+        })
 }
 
 fn oidc_provider(id: &str, problems: &mut Vec<String>) -> Option<ProviderConfig> {
@@ -81,21 +87,28 @@ fn oidc_provider(id: &str, problems: &mut Vec<String>) -> Option<ProviderConfig>
     let client_id = env_value(&format!("{prefix}_CLIENT_ID"));
     let client_secret = env_value(&format!("{prefix}_CLIENT_SECRET"));
 
-    let (Some(issuer), Some(client_id), Some(client_secret)) = (issuer, client_id, client_secret) else {
-        problems.push(format!("Provider '{id}' needs {prefix}_ISSUER, {prefix}_CLIENT_ID and {prefix}_CLIENT_SECRET"));
+    let (Some(issuer), Some(client_id), Some(client_secret)) = (issuer, client_id, client_secret)
+    else {
+        problems.push(format!(
+            "Provider '{id}' needs {prefix}_ISSUER, {prefix}_CLIENT_ID and {prefix}_CLIENT_SECRET"
+        ));
         return None;
     };
 
     Some(ProviderConfig {
         id: id.to_string(),
         name: env_value(&format!("{prefix}_NAME")).unwrap_or_else(|| title_case(id)),
-        kind: ProviderKind::Oidc { issuer: issuer.trim_end_matches('/').to_string() },
+        kind: ProviderKind::Oidc {
+            issuer: issuer.trim_end_matches('/').to_string(),
+        },
         client_id,
         client_secret,
-        scopes: env_value(&format!("{prefix}_SCOPES")).unwrap_or_else(|| "openid email profile".to_string()),
+        scopes: env_value(&format!("{prefix}_SCOPES"))
+            .unwrap_or_else(|| "openid email profile".to_string()),
         trust_email: env_flag(&format!("{prefix}_TRUST_EMAIL")),
         hosted_domain: None,
-        secret_in_body: env_value(&format!("{prefix}_TOKEN_AUTH")).is_some_and(|value| value.eq_ignore_ascii_case("post")),
+        secret_in_body: env_value(&format!("{prefix}_TOKEN_AUTH"))
+            .is_some_and(|value| value.eq_ignore_ascii_case("post")),
     })
 }
 
@@ -103,7 +116,9 @@ fn google_provider() -> Option<ProviderConfig> {
     Some(ProviderConfig {
         id: "google".to_string(),
         name: "Google".to_string(),
-        kind: ProviderKind::Oidc { issuer: "https://accounts.google.com".to_string() },
+        kind: ProviderKind::Oidc {
+            issuer: "https://accounts.google.com".to_string(),
+        },
         client_id: env_value("GOOGLE_CLIENT_ID")?,
         client_secret: env_value("GOOGLE_CLIENT_SECRET")?,
         scopes: "openid email profile".to_string(),
@@ -133,9 +148,15 @@ impl SsoRegistry {
         let mut problems = Vec::new();
 
         let configured_ids = env_value("OIDC_PROVIDERS").unwrap_or_default();
-        for id in configured_ids.split(',').map(|id| id.trim().to_lowercase()).filter(|id| !id.is_empty()) {
+        for id in configured_ids
+            .split(',')
+            .map(|id| id.trim().to_lowercase())
+            .filter(|id| !id.is_empty())
+        {
             if !is_valid_id(&id) || id == "google" || id == "github" {
-                problems.push(format!("'{id}' is not a valid provider name. Use lowercase letters, digits and dashes."));
+                problems.push(format!(
+                    "'{id}' is not a valid provider name. Use lowercase letters, digits and dashes."
+                ));
                 continue;
             }
             if let Some(provider) = oidc_provider(&id, &mut problems) {
@@ -152,7 +173,11 @@ impl SsoRegistry {
             tracing::warn!("Single sign-on: {problem}");
         }
 
-        Self { providers, problems, discovered: Mutex::new(HashMap::new()) }
+        Self {
+            providers,
+            problems,
+            discovered: Mutex::new(HashMap::new()),
+        }
     }
 
     pub fn configured_providers(&self) -> impl Iterator<Item = &ProviderConfig> {
@@ -165,7 +190,8 @@ impl SsoRegistry {
     }
 
     pub fn find(&self, provider_id: &str) -> Option<&ProviderConfig> {
-        self.usable_providers().find(|provider| provider.id == provider_id)
+        self.usable_providers()
+            .find(|provider| provider.id == provider_id)
     }
 
     pub fn problems(&self) -> &[String] {
@@ -177,7 +203,10 @@ impl SsoRegistry {
             return Ok(endpoints.clone());
         }
         let endpoints = oidc::discover(issuer).await?;
-        self.discovered.lock().await.insert(issuer.to_string(), endpoints.clone());
+        self.discovered
+            .lock()
+            .await
+            .insert(issuer.to_string(), endpoints.clone());
         Ok(endpoints)
     }
 }

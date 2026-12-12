@@ -124,9 +124,9 @@ pub async fn pull_file(
     let user_id = authenticate(&state, &headers).await?;
     readable_project(&state, &project_id, &user_id).await?;
 
-    let row = sqlx::query_as::<_, (String, String, Option<Vec<u8>>)>(
-        sql("SELECT id, kind, content FROM project_files WHERE project_id = $1 AND path = $2"),
-    )
+    let row = sqlx::query_as::<_, (String, String, Option<Vec<u8>>)>(sql(
+        "SELECT id, kind, content FROM project_files WHERE project_id = $1 AND path = $2",
+    ))
     .bind(&project_id)
     .bind(&query.path)
     .fetch_optional(&state.db)
@@ -205,9 +205,9 @@ pub async fn push_file(
         _ => payload.content.clone().into_bytes(),
     };
 
-    let existing = sqlx::query_as::<_, (String, String, Option<Vec<u8>>)>(
-        sql("SELECT id, kind, content FROM project_files WHERE project_id = $1 AND path = $2"),
-    )
+    let existing = sqlx::query_as::<_, (String, String, Option<Vec<u8>>)>(sql(
+        "SELECT id, kind, content FROM project_files WHERE project_id = $1 AND path = $2",
+    ))
     .bind(&project_id)
     .bind(&payload.path)
     .fetch_optional(&state.db)
@@ -215,7 +215,14 @@ pub async fn push_file(
     .map_err(crate::http::server_errors::hidden)?;
 
     if let Some((existing_id, existing_kind, existing_content)) = &existing {
-        let plain = plain_file_content(&state, &project_id, existing_id, existing_kind, existing_content.clone()).await;
+        let plain = plain_file_content(
+            &state,
+            &project_id,
+            existing_id,
+            existing_kind,
+            existing_content.clone(),
+        )
+        .await;
         let server_hash = content_hash(&plain);
 
         let safe = match &payload.base_hash {
@@ -251,8 +258,15 @@ pub async fn push_file(
             .and_then(|(_, _, content)| content.as_deref());
         match existing.as_ref() {
             Some((existing_id, _, _)) => {
-                let room = crate::realtime::live_documents::project_file_room(&project_id, existing_id);
-                crate::realtime::live_documents::store_text(&state, &room, previous_blob, &String::from_utf8_lossy(&incoming)).await
+                let room =
+                    crate::realtime::live_documents::project_file_room(&project_id, existing_id);
+                crate::realtime::live_documents::store_text(
+                    &state,
+                    &room,
+                    previous_blob,
+                    &String::from_utf8_lossy(&incoming),
+                )
+                .await
             }
             None => encode_text_blob(&String::from_utf8_lossy(&incoming)),
         }
@@ -269,16 +283,21 @@ pub async fn push_file(
         .and_then(|(_, _, content)| content.as_ref())
         .map(|content| content.len() as i64)
         .unwrap_or(0);
-    crate::accounts::storage::ensure_room(&state, &project.owner_id, stored.len() as i64 - existing_size).await?;
+    crate::accounts::storage::ensure_room(
+        &state,
+        &project.owner_id,
+        stored.len() as i64 - existing_size,
+    )
+    .await?;
 
     let now = chrono::Utc::now().format("%Y-%m-%d %H:%M:%S").to_string();
 
-    sqlx::query(
-        sql("INSERT INTO project_files (id, project_id, path, kind, content, mime_type, updated_at) \
+    sqlx::query(sql(
+        "INSERT INTO project_files (id, project_id, path, kind, content, mime_type, updated_at) \
          VALUES ($1, $2, $3, $4, $5, $6, $7) \
          ON CONFLICT (project_id, path) DO UPDATE SET content = excluded.content, \
-         kind = excluded.kind, mime_type = excluded.mime_type, updated_at = excluded.updated_at"),
-    )
+         kind = excluded.kind, mime_type = excluded.mime_type, updated_at = excluded.updated_at",
+    ))
     .bind(Uuid::new_v4().to_string())
     .bind(&project_id)
     .bind(&payload.path)
@@ -310,12 +329,14 @@ pub async fn delete_file(
     let user_id = authenticate(&state, &headers).await?;
     writable_project(&state, &project_id, &user_id).await?;
 
-    let result = sqlx::query(sql("DELETE FROM project_files WHERE project_id = $1 AND path = $2"))
-        .bind(&project_id)
-        .bind(&query.path)
-        .execute(&state.db)
-        .await
-        .map_err(crate::http::server_errors::hidden)?;
+    let result = sqlx::query(sql(
+        "DELETE FROM project_files WHERE project_id = $1 AND path = $2",
+    ))
+    .bind(&project_id)
+    .bind(&query.path)
+    .execute(&state.db)
+    .await
+    .map_err(crate::http::server_errors::hidden)?;
 
     if result.rows_affected() == 0 {
         return Err((StatusCode::NOT_FOUND, "File not found".to_string()));

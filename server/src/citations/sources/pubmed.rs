@@ -1,6 +1,6 @@
 use serde_json::Value;
 
-use super::{get_json, not_found, JsonRequest};
+use super::{JsonRequest, get_json, not_found};
 use crate::citations::ApiError;
 
 #[derive(Clone, Copy)]
@@ -27,11 +27,18 @@ fn first_item(answer: Value) -> Option<Value> {
 }
 
 pub async fn fetch(database: Database, id: &str) -> Result<Value, ApiError> {
-    let url = format!("https://api.ncbi.nlm.nih.gov/lit/ctxp/v1/{}/?format=csl&id={id}", database.path());
-    let answer = get_json(JsonRequest::new(url, "application/json", "PubMed")).await?.ok_or_else(not_found)?;
+    let url = format!(
+        "https://api.ncbi.nlm.nih.gov/lit/ctxp/v1/{}/?format=csl&id={id}",
+        database.path()
+    );
+    let answer = get_json(JsonRequest::new(url, "application/json", "PubMed"))
+        .await?
+        .ok_or_else(not_found)?;
     let mut item = first_item(answer).ok_or_else(not_found)?;
     if let (Database::Pmc, Some(object)) = (database, item.as_object_mut()) {
-        object.entry("PMCID".to_string()).or_insert_with(|| Value::String(format!("PMC{id}")));
+        object
+            .entry("PMCID".to_string())
+            .or_insert_with(|| Value::String(format!("PMC{id}")));
     }
     Ok(item)
 }

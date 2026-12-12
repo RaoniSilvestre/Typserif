@@ -1,6 +1,6 @@
+use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
-use axum::Json;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -8,12 +8,12 @@ use super::links::GitLink;
 use super::policy::load_policy;
 use super::rate_limit::check_rate;
 use super::remote::{self, Provider};
-use super::repo_settings::{clean_token, RepoUrl};
-use super::{internal_error, ApiError};
+use super::repo_settings::{RepoUrl, clean_token};
+use super::{ApiError, internal_error};
+use crate::AppState;
 use crate::accounts::signed_in::SignedInUser;
 use crate::db::sql;
 use crate::security::sealed_secrets;
-use crate::AppState;
 
 const MAX_ACCOUNTS: i64 = 20;
 const MAX_TOKEN_LENGTH: usize = 1024;
@@ -52,7 +52,10 @@ pub fn token_name(user_id: &str, account_id: &str) -> String {
 fn account_provider(value: &str) -> Result<Provider, ApiError> {
     match Provider::parse(value) {
         Some(provider @ (Provider::Github | Provider::Gitlab)) => Ok(provider),
-        _ => Err((StatusCode::BAD_REQUEST, "Saved accounts are only for GitHub and GitLab".to_string())),
+        _ => Err((
+            StatusCode::BAD_REQUEST,
+            "Saved accounts are only for GitHub and GitLab".to_string(),
+        )),
     }
 }
 
@@ -65,12 +68,23 @@ fn default_server(provider: Provider) -> &'static str {
 
 fn token_hint(token: &str) -> Option<String> {
     let characters: Vec<char> = token.chars().collect();
-    (characters.len() >= MIN_HINTED_TOKEN_LENGTH).then(|| characters[characters.len() - HINT_LENGTH..].iter().collect())
+    (characters.len() >= MIN_HINTED_TOKEN_LENGTH).then(|| {
+        characters[characters.len() - HINT_LENGTH..]
+            .iter()
+            .collect()
+    })
 }
 
 fn view_from_row(row: AccountRow) -> Option<AccountView> {
     let (id, provider, base_url, username, token_hint, created_at) = row;
-    Some(AccountView { id, provider: Provider::parse(&provider)?.as_str(), base_url, username, token_hint, created_at })
+    Some(AccountView {
+        id,
+        provider: Provider::parse(&provider)?.as_str(),
+        base_url,
+        username,
+        token_hint,
+        created_at,
+    })
 }
 
 async fn list_for(state: &AppState, user_id: &str) -> Result<Vec<AccountView>, ApiError> {
@@ -84,7 +98,12 @@ async fn list_for(state: &AppState, user_id: &str) -> Result<Vec<AccountView>, A
     Ok(rows.into_iter().filter_map(view_from_row).collect())
 }
 
-pub async fn saved_account(state: &AppState, user_id: &str, provider: Provider, server: &RepoUrl) -> Result<Option<SavedAccount>, ApiError> {
+pub async fn saved_account(
+    state: &AppState,
+    user_id: &str,
+    provider: Provider,
+    server: &RepoUrl,
+) -> Result<Option<SavedAccount>, ApiError> {
     let row = sqlx::query_as::<_, (String, String, String)>(sql(
         "SELECT id, username, token_sealed FROM git_accounts WHERE user_id = $1 AND provider = $2 AND base_url = $3",
     ))
@@ -96,11 +115,19 @@ pub async fn saved_account(state: &AppState, user_id: &str, provider: Provider, 
     .map_err(internal_error)?;
     Ok(row.and_then(|(id, username, sealed)| {
         let token = sealed_secrets::open(&state.key, &token_name(user_id, &id), &sealed)?;
-        Some(SavedAccount { id, username, token })
+        Some(SavedAccount {
+            id,
+            username,
+            token,
+        })
     }))
 }
 
-pub async fn attach_saved_account(state: &AppState, user_id: &str, link: &mut GitLink) -> Result<bool, ApiError> {
+pub async fn attach_saved_account(
+    state: &AppState,
+    user_id: &str,
+    link: &mut GitLink,
+) -> Result<bool, ApiError> {
     if link.token.is_some() || !matches!(link.provider, Provider::Github | Provider::Gitlab) {
         return Ok(false);
     }
@@ -113,7 +140,10 @@ pub async fn attach_saved_account(state: &AppState, user_id: &str, link: &mut Gi
     Ok(true)
 }
 
-pub async fn list_accounts(State(state): State<AppState>, SignedInUser(user_id): SignedInUser) -> Result<Json<Vec<AccountView>>, ApiError> {
+pub async fn list_accounts(
+    State(state): State<AppState>,
+    SignedInUser(user_id): SignedInUser,
+) -> Result<Json<Vec<AccountView>>, ApiError> {
     Ok(Json(list_for(&state, &user_id).await?))
 }
 
@@ -124,22 +154,37 @@ pub async fn connect_account(
 ) -> Result<Json<Vec<AccountView>>, ApiError> {
     load_policy(&state).await.check_enabled()?;
     let provider = account_provider(&payload.provider)?;
-    let server_input = payload.server.as_deref().map(str::trim).filter(|server| !server.is_empty()).unwrap_or(default_server(provider));
+    let server_input = payload
+        .server
+        .as_deref()
+        .map(str::trim)
+        .filter(|server| !server.is_empty())
+        .unwrap_or(default_server(provider));
     let server = RepoUrl::parse_server(server_input)?;
-    let token = clean_token(Some(&payload.token)).ok_or((StatusCode::BAD_REQUEST, "Paste an access token".to_string()))?;
-    if token.len() > MAX_TOKEN_LENGTH || token.chars().any(|character| character.is_control() || character.is_whitespace()) {
-        return Err((StatusCode::BAD_REQUEST, "That does not look like an access token".to_string()));
+    let token = clean_token(Some(&payload.token))
+        .ok_or((StatusCode::BAD_REQUEST, "Paste an access token".to_string()))?;
+    if token.len() > MAX_TOKEN_LENGTH
+        || token
+            .chars()
+            .any(|character| character.is_control() || character.is_whitespace())
+    {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "That does not look like an access token".to_string(),
+        ));
     }
     check_rate(&user_id)?;
     let username = remote::token_owner(provider, &server, &token).await?;
 
-    let existing = sqlx::query_as::<_, (String,)>(sql("SELECT id FROM git_accounts WHERE user_id = $1 AND provider = $2 AND base_url = $3"))
-        .bind(&user_id)
-        .bind(provider.as_str())
-        .bind(server.web_base())
-        .fetch_optional(&state.db)
-        .await
-        .map_err(internal_error)?;
+    let existing = sqlx::query_as::<_, (String,)>(sql(
+        "SELECT id FROM git_accounts WHERE user_id = $1 AND provider = $2 AND base_url = $3",
+    ))
+    .bind(&user_id)
+    .bind(provider.as_str())
+    .bind(server.web_base())
+    .fetch_optional(&state.db)
+    .await
+    .map_err(internal_error)?;
 
     match existing {
         Some((account_id,)) => {
@@ -154,13 +199,18 @@ pub async fn connect_account(
                 .map_err(internal_error)?;
         }
         None => {
-            let (count,) = sqlx::query_as::<_, (i64,)>(sql("SELECT COUNT(*) FROM git_accounts WHERE user_id = $1"))
-                .bind(&user_id)
-                .fetch_one(&state.db)
-                .await
-                .map_err(internal_error)?;
+            let (count,) = sqlx::query_as::<_, (i64,)>(sql(
+                "SELECT COUNT(*) FROM git_accounts WHERE user_id = $1",
+            ))
+            .bind(&user_id)
+            .fetch_one(&state.db)
+            .await
+            .map_err(internal_error)?;
             if count >= MAX_ACCOUNTS {
-                return Err((StatusCode::BAD_REQUEST, format!("You can save up to {MAX_ACCOUNTS} Git accounts")));
+                return Err((
+                    StatusCode::BAD_REQUEST,
+                    format!("You can save up to {MAX_ACCOUNTS} Git accounts"),
+                ));
             }
             let account_id = Uuid::new_v4().to_string();
             sqlx::query(sql(
@@ -187,20 +237,24 @@ pub async fn delete_account(
     SignedInUser(user_id): SignedInUser,
 ) -> Result<StatusCode, ApiError> {
     let mut transaction = state.db.begin().await.map_err(internal_error)?;
-    let deleted = sqlx::query(sql("DELETE FROM git_accounts WHERE id = $1 AND user_id = $2"))
-        .bind(&account_id)
-        .bind(&user_id)
-        .execute(&mut *transaction)
-        .await
-        .map_err(internal_error)?;
+    let deleted = sqlx::query(sql(
+        "DELETE FROM git_accounts WHERE id = $1 AND user_id = $2",
+    ))
+    .bind(&account_id)
+    .bind(&user_id)
+    .execute(&mut *transaction)
+    .await
+    .map_err(internal_error)?;
     if deleted.rows_affected() == 0 {
         return Err((StatusCode::NOT_FOUND, "Account not found".to_string()));
     }
-    sqlx::query(sql("UPDATE git_links SET account_id = NULL WHERE account_id = $1"))
-        .bind(&account_id)
-        .execute(&mut *transaction)
-        .await
-        .map_err(internal_error)?;
+    sqlx::query(sql(
+        "UPDATE git_links SET account_id = NULL WHERE account_id = $1",
+    ))
+    .bind(&account_id)
+    .execute(&mut *transaction)
+    .await
+    .map_err(internal_error)?;
     transaction.commit().await.map_err(internal_error)?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -211,7 +265,10 @@ mod tests {
 
     #[test]
     fn hints_only_long_tokens() {
-        assert_eq!(token_hint("ghp_abcdefghijklmnop1234").as_deref(), Some("1234"));
+        assert_eq!(
+            token_hint("ghp_abcdefghijklmnop1234").as_deref(),
+            Some("1234")
+        );
         assert_eq!(token_hint("short"), None);
     }
 
@@ -219,9 +276,18 @@ mod tests {
     fn binds_sealed_tokens_to_their_owner() {
         let key = axum_extra::extract::cookie::Key::generate();
         let sealed = sealed_secrets::seal(&key, &token_name("alice", "one"), "secret-token");
-        assert_eq!(sealed_secrets::open(&key, &token_name("alice", "one"), &sealed).as_deref(), Some("secret-token"));
-        assert_eq!(sealed_secrets::open(&key, &token_name("mallory", "one"), &sealed), None);
-        assert_eq!(sealed_secrets::open(&key, &token_name("alice", "two"), &sealed), None);
+        assert_eq!(
+            sealed_secrets::open(&key, &token_name("alice", "one"), &sealed).as_deref(),
+            Some("secret-token")
+        );
+        assert_eq!(
+            sealed_secrets::open(&key, &token_name("mallory", "one"), &sealed),
+            None
+        );
+        assert_eq!(
+            sealed_secrets::open(&key, &token_name("alice", "two"), &sealed),
+            None
+        );
         assert!(!sealed.contains("secret-token"));
     }
 }

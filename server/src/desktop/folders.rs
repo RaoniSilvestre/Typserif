@@ -59,14 +59,16 @@ pub async fn create_folder(
     let folder_id = Uuid::new_v4().to_string();
     let name = payload.name.trim().to_string();
 
-    sqlx::query(sql("INSERT INTO folders (id, owner_id, parent_id, name) VALUES ($1, $2, $3, $4)"))
-        .bind(&folder_id)
-        .bind(&user_id)
-        .bind(&payload.parent_id)
-        .bind(&name)
-        .execute(&state.db)
-        .await
-        .map_err(crate::http::server_errors::hidden)?;
+    sqlx::query(sql(
+        "INSERT INTO folders (id, owner_id, parent_id, name) VALUES ($1, $2, $3, $4)",
+    ))
+    .bind(&folder_id)
+    .bind(&user_id)
+    .bind(&payload.parent_id)
+    .bind(&name)
+    .execute(&state.db)
+    .await
+    .map_err(crate::http::server_errors::hidden)?;
 
     notify_devices(&state, &user_id, DeviceEvent::structure()).await;
 
@@ -95,7 +97,9 @@ pub async fn rename_folder(
         return Err((StatusCode::BAD_REQUEST, "Name cannot be empty".to_string()));
     }
 
-    sqlx::query(sql("UPDATE folders SET name = $1 WHERE id = $2 AND owner_id = $3"))
+    sqlx::query(sql(
+        "UPDATE folders SET name = $1 WHERE id = $2 AND owner_id = $3",
+    ))
     .bind(payload.name.trim())
     .bind(&id)
     .bind(&user_id)
@@ -134,9 +138,9 @@ async fn creates_cycle(
             return Ok(true);
         }
 
-        let parent = sqlx::query_as::<_, (Option<String>,)>(
-            sql("SELECT parent_id FROM folders WHERE id = $1 AND owner_id = $2 AND deleted_at IS NULL"),
-        )
+        let parent = sqlx::query_as::<_, (Option<String>,)>(sql(
+            "SELECT parent_id FROM folders WHERE id = $1 AND owner_id = $2 AND deleted_at IS NULL",
+        ))
         .bind(&current)
         .bind(user_id)
         .fetch_optional(&state.db)
@@ -185,7 +189,9 @@ pub async fn move_folder(
         }
     }
 
-    sqlx::query(sql("UPDATE folders SET parent_id = $1 WHERE id = $2 AND owner_id = $3"))
+    sqlx::query(sql(
+        "UPDATE folders SET parent_id = $1 WHERE id = $2 AND owner_id = $3",
+    ))
     .bind(&payload.parent_id)
     .bind(&id)
     .bind(&user_id)
@@ -193,7 +199,13 @@ pub async fn move_folder(
     .await
     .map_err(crate::http::server_errors::hidden)?;
 
-    crate::sharing::members::revalidate(&state, crate::sharing::members::ShareKind::Folder, &id, &user_id).await;
+    crate::sharing::members::revalidate(
+        &state,
+        crate::sharing::members::ShareKind::Folder,
+        &id,
+        &user_id,
+    )
+    .await;
 
     let row = sqlx::query_as::<_, (String, Option<String>, Option<String>)>(sql("SELECT name, parent_id, color FROM folders WHERE id = $1 AND owner_id = $2 AND deleted_at IS NULL"))
     .bind(&id)
@@ -252,7 +264,14 @@ pub async fn delete_folder(
         ));
     }
 
-    crate::trash::move_to_trash(&state, crate::trash::TrashKind::Folder, &id, &user_id, &user_id).await?;
+    crate::trash::move_to_trash(
+        &state,
+        crate::trash::TrashKind::Folder,
+        &id,
+        &user_id,
+        &user_id,
+    )
+    .await?;
 
     notify_devices(&state, &user_id, DeviceEvent::structure()).await;
 

@@ -3,7 +3,7 @@ use std::ops::Range;
 
 use serde::{Deserialize, Serialize};
 use typst::diag::Warned;
-use typst::foundations::{Content, Label, SequenceElem, Selector, Value};
+use typst::foundations::{Content, Label, Selector, SequenceElem, Value};
 use typst::introspection::Introspector;
 use typst::utils::PicoStr;
 use typst::{World, WorldExt};
@@ -56,7 +56,12 @@ pub fn page_notes(world: &MemoryWorld, document: &PagedDocument) -> Option<Vec<O
         pages
             .into_iter()
             .zip(svgs)
-            .map(|(note, svg)| note.map(|note| Note { text: note.text, svg }))
+            .map(|(note, svg)| {
+                note.map(|note| Note {
+                    text: note.text,
+                    svg,
+                })
+            })
             .collect(),
     )
 }
@@ -78,7 +83,9 @@ fn labelled_values(document: &PagedDocument, label: &str) -> Vec<(usize, Value)>
 }
 
 fn pdfpc_note(world: &MemoryWorld, value: &Value) -> Option<NoteSource> {
-    let Value::Dict(dict) = value else { return None };
+    let Value::Dict(dict) = value else {
+        return None;
+    };
     match dict.get("t").ok()? {
         Value::Str(kind) if kind.as_str() == "Note" => note_source(world, dict.get("v").ok()?),
         _ => None,
@@ -86,9 +93,14 @@ fn pdfpc_note(world: &MemoryWorld, value: &Value) -> Option<NoteSource> {
 }
 
 fn mosaic_notes(world: &MemoryWorld, value: &Value) -> Vec<NoteSource> {
-    let Value::Dict(dict) = value else { return Vec::new() };
+    let Value::Dict(dict) = value else {
+        return Vec::new();
+    };
     match dict.get("notes") {
-        Ok(Value::Array(notes)) => notes.iter().filter_map(|note| note_source(world, note)).collect(),
+        Ok(Value::Array(notes)) => notes
+            .iter()
+            .filter_map(|note| note_source(world, note))
+            .collect(),
         _ => Vec::new(),
     }
 }
@@ -127,14 +139,20 @@ fn source_markup(world: &MemoryWorld, content: &Content) -> Option<String> {
         let next = world.range(span)?;
         range = Some(match range {
             None => next,
-            Some(current) if text.get(current.end..next.start)?.trim().is_empty() => current.start..next.end,
+            Some(current) if text.get(current.end..next.start)?.trim().is_empty() => {
+                current.start..next.end
+            }
             Some(_) => return None,
         });
     }
     let range = range?;
 
     let line_start = text[..range.start].rfind('\n').map_or(0, |index| index + 1);
-    let start = if text[line_start..range.start].trim().is_empty() { line_start } else { range.start };
+    let start = if text[line_start..range.start].trim().is_empty() {
+        line_start
+    } else {
+        range.start
+    };
     Some(dedent(text.get(start..range.end)?))
 }
 
@@ -177,8 +195,14 @@ fn merge_notes(notes: Vec<NoteSource>) -> Option<NoteSource> {
     if notes.is_empty() {
         return None;
     }
-    let (markup, text): (Vec<_>, Vec<_>) = notes.into_iter().map(|note| (note.markup, note.text)).unzip();
-    Some(NoteSource { markup: markup.join("\n\n"), text: text.join("\n\n") })
+    let (markup, text): (Vec<_>, Vec<_>) = notes
+        .into_iter()
+        .map(|note| (note.markup, note.text))
+        .unzip();
+    Some(NoteSource {
+        markup: markup.join("\n\n"),
+        text: text.join("\n\n"),
+    })
 }
 
 fn typeset(world: &MemoryWorld, notes: &[Option<NoteSource>]) -> Vec<Option<String>> {
@@ -207,18 +231,29 @@ fn typeset(world: &MemoryWorld, notes: &[Option<NoteSource>]) -> Vec<Option<Stri
 fn typeset_batch(world: &MemoryWorld, notes: &[(usize, &str)]) -> Option<Vec<(usize, String)>> {
     let mut source = String::from(NOTES_PREAMBLE);
     for (index, markup) in notes {
-        let _ = write!(source, "#pagebreak(weak: true)\n#metadata({index}) <{NOTE_LABEL}>\n#[\n{markup}\n]\n");
+        let _ = write!(
+            source,
+            "#pagebreak(weak: true)\n#metadata({index}) <{NOTE_LABEL}>\n#[\n{markup}\n]\n"
+        );
     }
     let world = world.with_main(NOTES_FILE, source);
-    let Warned { output, warnings: _ } = typst::compile::<PagedDocument>(&world);
+    let Warned {
+        output,
+        warnings: _,
+    } = typst::compile::<PagedDocument>(&world);
     let document = output.ok()?;
     let options = svg_options(&document);
     Some(
         labelled_values(&document, NOTE_LABEL)
             .into_iter()
             .filter_map(|(page, value)| {
-                let Value::Int(index) = value else { return None };
-                Some((usize::try_from(index).ok()?, typst_svg::svg(document.pages().get(page)?, &options)))
+                let Value::Int(index) = value else {
+                    return None;
+                };
+                Some((
+                    usize::try_from(index).ok()?,
+                    typst_svg::svg(document.pages().get(page)?, &options),
+                ))
             })
             .collect(),
     )

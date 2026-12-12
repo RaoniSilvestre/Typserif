@@ -1,23 +1,28 @@
 use axum::{
+    Json,
     extract::{Path, State},
     http::StatusCode,
-    Json,
 };
 use axum_extra::extract::cookie::SignedCookieJar;
 use serde::Serialize;
 use uuid::Uuid;
 
+use crate::db::sql;
+use crate::file_storage::cleanup::{FileHolder, remove_unused, stored_keys};
 use crate::{
+    AppState,
     accounts::client_info::ClientInfo,
     admin::audit,
     admin::models::{AdminCreateUserRequest, AdminUserView, UpdateUserRequest},
-    AppState,
 };
-use crate::db::sql;
-use crate::file_storage::cleanup::{remove_unused, stored_keys, FileHolder};
 
-pub(crate) async fn require_admin(state: &AppState, jar: &SignedCookieJar) -> Result<String, (StatusCode, String)> {
-    let user_id = jar.get("session_user_id").map(|c| c.value().to_string())
+pub(crate) async fn require_admin(
+    state: &AppState,
+    jar: &SignedCookieJar,
+) -> Result<String, (StatusCode, String)> {
+    let user_id = jar
+        .get("session_user_id")
+        .map(|c| c.value().to_string())
         .ok_or((StatusCode::UNAUTHORIZED, "Not logged in".to_string()))?;
 
     let is_admin: Option<(i64,)> = sqlx::query_as(sql("SELECT is_admin FROM users WHERE id = $1"))
@@ -32,13 +37,17 @@ pub(crate) async fn require_admin(state: &AppState, jar: &SignedCookieJar) -> Re
     }
 }
 
-pub(crate) async fn require_secure_admin(state: &AppState, jar: &SignedCookieJar) -> Result<String, (StatusCode, String)> {
+pub(crate) async fn require_secure_admin(
+    state: &AppState,
+    jar: &SignedCookieJar,
+) -> Result<String, (StatusCode, String)> {
     let admin_id = require_admin(state, jar).await?;
     match crate::accounts::two_factor::method_of(state, &admin_id).await {
         Some(_) => Ok(admin_id),
         None => Err((
             StatusCode::FORBIDDEN,
-            "Turn on two-factor authentication in your account settings before managing users".to_string(),
+            "Turn on two-factor authentication in your account settings before managing users"
+                .to_string(),
         )),
     }
 }
@@ -74,7 +83,10 @@ pub async fn create_user(
     let admin_id = require_secure_admin(&state, &jar).await?;
 
     if payload.username.is_empty() || payload.email.is_empty() {
-        return Err((StatusCode::BAD_REQUEST, "Username and email are required".to_string()));
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "Username and email are required".to_string(),
+        ));
     }
     crate::accounts::usernames::check_available(&state, &payload.username, "").await?;
 
@@ -94,7 +106,10 @@ pub async fn create_user(
     match inserted {
         Ok(_) => {}
         Err(sqlx::Error::Database(err)) if err.is_unique_violation() => {
-            return Err((StatusCode::CONFLICT, "Username or email already exists".to_string()));
+            return Err((
+                StatusCode::CONFLICT,
+                "Username or email already exists".to_string(),
+            ));
         }
         Err(err) => return Err(crate::http::server_errors::hidden(err)),
     }
@@ -106,10 +121,22 @@ pub async fn create_user(
         .ok_or((StatusCode::NOT_FOUND, "User not found".to_string()))?;
 
     let details = format!("email {}, admin {}", user.email, yes_no(is_admin));
-    audit::record(&state, &admin_id, &client, "user.create", &user.username, &details).await;
+    audit::record(
+        &state,
+        &admin_id,
+        &client,
+        "user.create",
+        &user.username,
+        &details,
+    )
+    .await;
     Ok((
         StatusCode::CREATED,
-        Json(CreatedUser { user, temporary_password: temporary.password, temporary_password_expires_at: temporary.expires_at }),
+        Json(CreatedUser {
+            user,
+            temporary_password: temporary.password,
+            temporary_password_expires_at: temporary.expires_at,
+        }),
     ))
 }
 
@@ -149,7 +176,10 @@ pub async fn update_user(
 
     if let Some(is_admin) = payload.is_admin {
         if !is_admin && requester_id == user_id {
-            return Err((StatusCode::BAD_REQUEST, "Cannot remove your own admin privileges".to_string()));
+            return Err((
+                StatusCode::BAD_REQUEST,
+                "Cannot remove your own admin privileges".to_string(),
+            ));
         }
         sqlx::query(sql("UPDATE users SET is_admin = $1 WHERE id = $2"))
             .bind(if is_admin { 1i64 } else { 0i64 })
@@ -158,8 +188,20 @@ pub async fn update_user(
             .await
             .map_err(internal)?;
         if is_admin != (existing.is_admin != 0) {
-            let action = if is_admin { "user.grant_admin" } else { "user.revoke_admin" };
-            audit::record(&state, &requester_id, &client, action, &existing.username, "").await;
+            let action = if is_admin {
+                "user.grant_admin"
+            } else {
+                "user.revoke_admin"
+            };
+            audit::record(
+                &state,
+                &requester_id,
+                &client,
+                action,
+                &existing.username,
+                "",
+            )
+            .await;
         }
     }
 
@@ -172,7 +214,15 @@ pub async fn update_user(
             .map_err(internal)?;
         if email_verified != (existing.email_verified != 0) {
             let details = format!("verified {}", yes_no(email_verified));
-            audit::record(&state, &requester_id, &client, "user.email_verification", &existing.username, &details).await;
+            audit::record(
+                &state,
+                &requester_id,
+                &client,
+                "user.email_verification",
+                &existing.username,
+                &details,
+            )
+            .await;
         }
     }
 
@@ -193,7 +243,10 @@ pub async fn delete_user(
     let requester_id = require_secure_admin(&state, &jar).await?;
 
     if requester_id == user_id {
-        return Err((StatusCode::BAD_REQUEST, "Cannot delete your own account via admin panel".to_string()));
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "Cannot delete your own account via admin panel".to_string(),
+        ));
     }
 
     let existing = find_user(&state, &user_id)
@@ -213,7 +266,15 @@ pub async fn delete_user(
     remove_unused(&state, file_keys);
     crate::trash::purge::remove_orphans(&state).await;
     crate::sharing::access::revoke_user_sessions(&state, &user_id).await;
-    audit::record(&state, &requester_id, &client, "user.delete", &existing.username, &existing.email).await;
+    audit::record(
+        &state,
+        &requester_id,
+        &client,
+        "user.delete",
+        &existing.username,
+        &existing.email,
+    )
+    .await;
 
     Ok(StatusCode::NO_CONTENT)
 }
@@ -232,8 +293,18 @@ pub async fn revoke_user_sessions(
 
     let revoked = crate::accounts::sessions::end_all_sessions(&state, &user_id, None).await?;
     crate::sharing::access::revoke_user_sessions(&state, &user_id).await;
-    crate::desktop::tokens::revoke_all_devices(&state, &user_id).await.map_err(crate::http::server_errors::hidden)?;
-    audit::record(&state, &requester_id, &client, "user.sign_out_everywhere", &existing.username, "").await;
+    crate::desktop::tokens::revoke_all_devices(&state, &user_id)
+        .await
+        .map_err(crate::http::server_errors::hidden)?;
+    audit::record(
+        &state,
+        &requester_id,
+        &client,
+        "user.sign_out_everywhere",
+        &existing.username,
+        "",
+    )
+    .await;
 
     Ok(Json(serde_json::json!({ "revoked": revoked })))
 }

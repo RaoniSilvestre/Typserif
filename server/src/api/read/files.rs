@@ -1,14 +1,14 @@
+use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::HeaderMap;
 use axum::response::Response;
-use axum::Json;
 use serde::Serialize;
 use sqlx::FromRow;
 
 use super::{database_error, not_found};
-use crate::api::authentication::{authenticate, ApiScope};
-use crate::db::sql;
 use crate::AppState;
+use crate::api::authentication::{ApiScope, authenticate};
+use crate::db::sql;
 
 #[derive(Serialize, FromRow)]
 pub struct FileSummary {
@@ -22,7 +22,10 @@ pub struct FileSummary {
     pub updated_at: Option<String>,
 }
 
-pub async fn list_files(State(state): State<AppState>, headers: HeaderMap) -> Result<Json<Vec<FileSummary>>, Response> {
+pub async fn list_files(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<Json<Vec<FileSummary>>, Response> {
     let caller = authenticate(&state, &headers, ApiScope::Read).await?;
     sqlx::query_as::<_, FileSummary>(sql(
         "SELECT id, name, mime_type, folder_id, document_id, size_bytes, created_at, updated_at \
@@ -51,6 +54,10 @@ pub async fn get_file(
     .map_err(database_error)?
     .ok_or_else(|| not_found("File"))?;
 
-    let data = state.file_storage.load(data, storage_key).await.map_err(|_| not_found("File"))?;
+    let data = state
+        .file_storage
+        .load(data, storage_key)
+        .await
+        .map_err(|_| not_found("File"))?;
     Ok(crate::security::user_content::response(&mime_type, data))
 }

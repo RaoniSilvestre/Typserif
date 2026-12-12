@@ -1,17 +1,17 @@
 use axum::{
+    Json,
     extract::{Path, State},
     http::StatusCode,
-    Json,
 };
 
+use crate::db::sql;
 use crate::{
+    AppState,
     accounts::signed_in::ActingAccount,
     packages::models::{Package, PackageVersion},
     packages::policy::{is_admin, load_policy},
     packages::visibility,
-    AppState,
 };
-use crate::db::sql;
 
 pub async fn list_packages(
     State(state): State<AppState>,
@@ -32,15 +32,19 @@ pub async fn list_versions(
     ActingAccount(user_id): ActingAccount,
 ) -> Result<Json<Vec<PackageVersion>>, (StatusCode, String)> {
     let not_found = (StatusCode::NOT_FOUND, "Package not found".to_string());
-    let package = visibility::find_by_id(&state, &package_id).await?.ok_or(not_found.clone())?;
-    if !is_admin(&state, &user_id).await? && !visibility::can_view(&state, &package.id, &user_id).await {
+    let package = visibility::find_by_id(&state, &package_id)
+        .await?
+        .ok_or(not_found.clone())?;
+    if !is_admin(&state, &user_id).await?
+        && !visibility::can_view(&state, &package.id, &user_id).await
+    {
         return Err(not_found);
     }
 
-    let versions = sqlx::query_as::<_, PackageVersion>(
-        sql("SELECT id, package_id, version, entrypoint, created_at \
-         FROM package_versions WHERE package_id = $1 ORDER BY created_at DESC")
-    )
+    let versions = sqlx::query_as::<_, PackageVersion>(sql(
+        "SELECT id, package_id, version, entrypoint, created_at \
+         FROM package_versions WHERE package_id = $1 ORDER BY created_at DESC",
+    ))
     .bind(&package.id)
     .fetch_all(&state.db)
     .await
@@ -56,7 +60,10 @@ pub async fn delete_package(
 ) -> Result<StatusCode, (StatusCode, String)> {
     let user_is_admin = is_admin(&state, &user_id).await?;
     if !user_is_admin && !load_policy(&state).await.allow_owner_delete {
-        return Err((StatusCode::FORBIDDEN, "Only administrators can delete packages".to_string()));
+        return Err((
+            StatusCode::FORBIDDEN,
+            "Only administrators can delete packages".to_string(),
+        ));
     }
 
     let result = if user_is_admin {
@@ -74,7 +81,10 @@ pub async fn delete_package(
     .map_err(crate::http::server_errors::hidden)?;
 
     if result.rows_affected() == 0 {
-        return Err((StatusCode::NOT_FOUND, "Package not found or unauthorized".to_string()));
+        return Err((
+            StatusCode::NOT_FOUND,
+            "Package not found or unauthorized".to_string(),
+        ));
     }
 
     Ok(StatusCode::NO_CONTENT)

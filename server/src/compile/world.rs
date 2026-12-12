@@ -3,12 +3,12 @@ use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 
+use typst::World;
 use typst::diag::{FileError, FileResult};
 use typst::format::Format;
 use typst::foundations::{Bytes, Datetime, Duration};
 use typst::syntax::{FileId, RootedPath, Source, VirtualPath, VirtualRoot};
 use typst::text::{Font, FontBook};
-use typst::World;
 use typst::{Library, LibraryExt};
 use typst_kit::downloader::SystemDownloader;
 use typst_kit::packages::SystemPackages;
@@ -63,7 +63,9 @@ impl TodayAnswer {
 fn today_date(offset_seconds: Option<i32>) -> Option<(i32, u32, u32)> {
     let now = chrono::Local::now();
     let date = match offset_seconds {
-        Some(seconds) => now.with_timezone(&chrono::FixedOffset::east_opt(seconds)?).date_naive(),
+        Some(seconds) => now
+            .with_timezone(&chrono::FixedOffset::east_opt(seconds)?)
+            .date_naive(),
         None => now.date_naive(),
     };
     Some((date.year(), date.month(), date.day()))
@@ -77,17 +79,19 @@ pub struct UsedResources {
 
 pub const LOCAL_PACKAGE_NAMESPACE: &str = "typstdrive";
 
-
 fn normalize_path(path: &str) -> String {
     path.trim_start_matches('/').replace('\\', "/")
 }
 
 pub fn project_file_id(path: &str) -> Option<FileId> {
-    VirtualPath::new(path).ok().map(|vpath| FileId::new(RootedPath::new(VirtualRoot::Project, vpath)))
+    VirtualPath::new(path)
+        .ok()
+        .map(|vpath| FileId::new(RootedPath::new(VirtualRoot::Project, vpath)))
 }
 
 pub fn project_path(id: FileId) -> Option<String> {
-    matches!(id.root(), VirtualRoot::Project).then(|| normalize_path(id.vpath().get_without_slash()))
+    matches!(id.root(), VirtualRoot::Project)
+        .then(|| normalize_path(id.vpath().get_without_slash()))
 }
 
 fn export_formats() -> [Format; 4] {
@@ -117,11 +121,22 @@ impl MemoryWorld {
         local_packages: HashMap<String, HashMap<String, Vec<u8>>>,
         enable_html: bool,
     ) -> Self {
-        Self::from_prepared(&entrypoint, PreparedFiles::new(files, local_packages), enable_html, SourceCache::default())
+        Self::from_prepared(
+            &entrypoint,
+            PreparedFiles::new(files, local_packages),
+            enable_html,
+            SourceCache::default(),
+        )
     }
 
-    pub fn from_prepared(entrypoint: &str, prepared: PreparedFiles, enable_html: bool, previous_sources: SourceCache) -> Self {
-        let main = project_file_id(entrypoint).unwrap_or_else(|| project_file_id("main.typ").unwrap());
+    pub fn from_prepared(
+        entrypoint: &str,
+        prepared: PreparedFiles,
+        enable_html: bool,
+        previous_sources: SourceCache,
+    ) -> Self {
+        let main =
+            project_file_id(entrypoint).unwrap_or_else(|| project_file_id("main.typ").unwrap());
         let downloader = SystemDownloader::new("Typserif (typst-kit)");
         Self {
             library: shared_library(enable_html),
@@ -146,13 +161,26 @@ impl MemoryWorld {
         if self.read_outside_input.load(Ordering::Relaxed) {
             return None;
         }
-        Some(self.today_answers.lock().map(|answers| answers.clone()).unwrap_or_default())
+        Some(
+            self.today_answers
+                .lock()
+                .map(|answers| answers.clone())
+                .unwrap_or_default(),
+        )
     }
 
     pub fn used_resources(&self) -> UsedResources {
         UsedResources {
-            paths: self.accessed_paths.lock().map(|paths| paths.clone()).unwrap_or_default(),
-            font_files: self.accessed_font_files.lock().map(|fonts| fonts.clone()).unwrap_or_default(),
+            paths: self
+                .accessed_paths
+                .lock()
+                .map(|paths| paths.clone())
+                .unwrap_or_default(),
+            font_files: self
+                .accessed_font_files
+                .lock()
+                .map(|fonts| fonts.clone())
+                .unwrap_or_default(),
         }
     }
 
@@ -221,17 +249,28 @@ impl World for MemoryWorld {
     }
 
     fn source(&self, id: FileId) -> FileResult<Source> {
-        let resolved = self.sources.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).get(&id).cloned();
+        let resolved = self
+            .sources
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .get(&id)
+            .cloned();
         if let Some(source) = resolved {
             return Ok(source);
         }
         let data = self.load_bytes(id)?;
-        let mut sources = self.sources.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut sources = self
+            .sources
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         if let Some(source) = sources.get(&id) {
             return Ok(source.clone());
         }
         let text = std::str::from_utf8(&data).map_err(|_| FileError::InvalidUtf8)?;
-        let mut previous_sources = self.previous_sources.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut previous_sources = self
+            .previous_sources
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         let source = match previous_sources.get(&id).cloned() {
             Some(mut source) => {
                 source.replace(text);
@@ -254,7 +293,10 @@ impl World for MemoryWorld {
             return shared.font(index);
         }
         let custom_index = index - shared.count();
-        if let (Some(name), Ok(mut accessed)) = (self.font_file_names.get(custom_index), self.accessed_font_files.lock()) {
+        if let (Some(name), Ok(mut accessed)) = (
+            self.font_file_names.get(custom_index),
+            self.accessed_font_files.lock(),
+        ) {
             accessed.insert(name.clone());
         }
         self.fonts.get(custom_index).cloned()
@@ -264,7 +306,10 @@ impl World for MemoryWorld {
         let offset_seconds = offset.map(|offset| offset.hours() as i32 * 3600);
         let date = today_date(offset_seconds);
         if let Ok(mut answers) = self.today_answers.lock() {
-            let answer = TodayAnswer { offset_seconds, date };
+            let answer = TodayAnswer {
+                offset_seconds,
+                date,
+            };
             if !answers.contains(&answer) {
                 answers.push(answer);
             }
@@ -281,9 +326,13 @@ pub struct OverlayWorld<'a> {
 
 impl MemoryWorld {
     pub fn with_main(&self, path: &str, text: String) -> OverlayWorld<'_> {
-        let vpath = VirtualPath::new(path).unwrap_or_else(|_| VirtualPath::new("main.typ").unwrap());
+        let vpath =
+            VirtualPath::new(path).unwrap_or_else(|_| VirtualPath::new("main.typ").unwrap());
         let id = FileId::new(RootedPath::new(VirtualRoot::Project, vpath));
-        OverlayWorld { base: self, main: Source::new(id, text) }
+        OverlayWorld {
+            base: self,
+            main: Source::new(id, text),
+        }
     }
 }
 

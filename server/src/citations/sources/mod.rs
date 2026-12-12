@@ -7,8 +7,8 @@ use std::time::Duration;
 use axum::http::StatusCode;
 use serde_json::Value;
 
-use super::identifiers::{Identifier, ARXIV_DOI_PREFIX};
 use super::ApiError;
+use super::identifiers::{ARXIV_DOI_PREFIX, Identifier};
 
 const REQUEST_TIMEOUT_SECONDS: u64 = 15;
 const USER_AGENT: &str = "Typserif (citation lookup)";
@@ -22,16 +22,27 @@ pub struct JsonRequest {
 
 impl JsonRequest {
     pub fn new(url: String, accept: &'static str, service: &'static str) -> Self {
-        Self { url, accept, service, api_key: None }
+        Self {
+            url,
+            accept,
+            service,
+            api_key: None,
+        }
     }
 }
 
 pub fn not_found() -> ApiError {
-    (StatusCode::NOT_FOUND, "No publication was found for that identifier".to_string())
+    (
+        StatusCode::NOT_FOUND,
+        "No publication was found for that identifier".to_string(),
+    )
 }
 
 fn unreadable(service: &str) -> ApiError {
-    (StatusCode::BAD_GATEWAY, format!("{service} sent an unreadable answer"))
+    (
+        StatusCode::BAD_GATEWAY,
+        format!("{service} sent an unreadable answer"),
+    )
 }
 
 pub async fn get_json(request: JsonRequest) -> Result<Option<Value>, ApiError> {
@@ -47,11 +58,23 @@ pub async fn get_json(request: JsonRequest) -> Result<Option<Value>, ApiError> {
             call = call.set(header, key);
         }
         match call.call() {
-            Ok(response) => response.into_json::<Value>().map(Some).map_err(|_| unreadable(request.service)),
+            Ok(response) => response
+                .into_json::<Value>()
+                .map(Some)
+                .map_err(|_| unreadable(request.service)),
             Err(ureq::Error::Status(404 | 400 | 410, _)) => Ok(None),
-            Err(ureq::Error::Status(429, _)) => Err((StatusCode::TOO_MANY_REQUESTS, format!("{} is busy. Try again in a moment.", request.service))),
-            Err(ureq::Error::Status(code, _)) => Err((StatusCode::BAD_GATEWAY, format!("{} answered with status {code}", request.service))),
-            Err(_) => Err((StatusCode::BAD_GATEWAY, format!("Could not reach {}", request.service))),
+            Err(ureq::Error::Status(429, _)) => Err((
+                StatusCode::TOO_MANY_REQUESTS,
+                format!("{} is busy. Try again in a moment.", request.service),
+            )),
+            Err(ureq::Error::Status(code, _)) => Err((
+                StatusCode::BAD_GATEWAY,
+                format!("{} answered with status {code}", request.service),
+            )),
+            Err(_) => Err((
+                StatusCode::BAD_GATEWAY,
+                format!("Could not reach {}", request.service),
+            )),
         }
     })
     .await
@@ -65,7 +88,9 @@ pub fn arxiv_doi(id: &str) -> String {
 pub fn mark_arxiv(item: &mut Value, id: &str) {
     if let Some(object) = item.as_object_mut() {
         object.insert("arxiv".to_string(), Value::String(id.to_string()));
-        object.entry("URL".to_string()).or_insert_with(|| Value::String(format!("https://arxiv.org/abs/{id}")));
+        object
+            .entry("URL".to_string())
+            .or_insert_with(|| Value::String(format!("https://arxiv.org/abs/{id}")));
     }
 }
 

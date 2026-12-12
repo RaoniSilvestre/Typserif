@@ -1,13 +1,13 @@
+use axum::Json;
 use axum::extract::{Multipart, Path, State};
 use axum::http::StatusCode;
-use axum::Json;
 use axum_extra::extract::cookie::SignedCookieJar;
 
-use crate::db::{sql, timestamp_now};
-use crate::file_storage::cleanup::{remove_unused, stored_keys, FileHolder};
-use crate::drive::models::File;
-use crate::sharing::access::{document_role, inherited_role};
 use crate::AppState;
+use crate::db::{sql, timestamp_now};
+use crate::drive::models::File;
+use crate::file_storage::cleanup::{FileHolder, remove_unused, stored_keys};
+use crate::sharing::access::{document_role, inherited_role};
 
 type ApiError = (StatusCode, String);
 
@@ -35,22 +35,35 @@ async fn existing_file(state: &AppState, file_id: &str) -> Result<ExistingFile, 
     .await
     .map_err(internal_error)?
     .ok_or_else(not_found)?;
-    Ok(ExistingFile { owner_id, document_id, folder_id, size_bytes })
+    Ok(ExistingFile {
+        owner_id,
+        document_id,
+        folder_id,
+        size_bytes,
+    })
 }
 
 async fn can_replace(state: &AppState, file: &ExistingFile, user_id: &str) -> bool {
     if file.owner_id == user_id {
         return true;
     }
-    if crate::teams::content_role(state, &file.owner_id, user_id).await.is_some_and(|role| role.can_edit()) {
+    if crate::teams::content_role(state, &file.owner_id, user_id)
+        .await
+        .is_some_and(|role| role.can_edit())
+    {
         return true;
     }
     let user = Some(user_id.to_string());
-    if inherited_role(state, &file.folder_id, &file.owner_id, &user).await.is_some_and(|role| role.can_edit()) {
+    if inherited_role(state, &file.folder_id, &file.owner_id, &user)
+        .await
+        .is_some_and(|role| role.can_edit())
+    {
         return true;
     }
     match file.document_id.as_deref() {
-        Some(document_id) => document_role(state, document_id, &user).await.is_some_and(|(_, role)| role.can_edit()),
+        Some(document_id) => document_role(state, document_id, &user)
+            .await
+            .is_some_and(|(_, role)| role.can_edit()),
         None => false,
     }
 }
@@ -76,18 +89,29 @@ pub async fn replace_file_data(
         .await
         .map_err(|error| (StatusCode::BAD_REQUEST, error.to_string()))?
         .ok_or((StatusCode::BAD_REQUEST, "No file provided".to_string()))?;
-    let content_type = field.content_type().unwrap_or("application/octet-stream").to_string();
+    let content_type = field
+        .content_type()
+        .unwrap_or("application/octet-stream")
+        .to_string();
     let data = field
         .bytes()
         .await
         .map_err(|error| (StatusCode::BAD_REQUEST, error.to_string()))?
         .to_vec();
     if data.is_empty() {
-        return Err((StatusCode::BAD_REQUEST, "The replacement file is empty".to_string()));
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "The replacement file is empty".to_string(),
+        ));
     }
     crate::integrations::virus_scan::check(&data, "The replacement file").await?;
 
-    crate::accounts::storage::ensure_room(&state, &file.owner_id, data.len() as i64 - file.size_bytes).await?;
+    crate::accounts::storage::ensure_room(
+        &state,
+        &file.owner_id,
+        data.len() as i64 - file.size_bytes,
+    )
+    .await?;
     let stored = state.file_storage.store(data).await?;
     let previous_keys = stored_keys(&state, FileHolder::File(&id)).await;
 

@@ -1,9 +1,9 @@
 use std::collections::HashMap;
 
-use serde_json::{json, Map, Value};
+use serde_json::{Map, Value, json};
 
 use super::latex_text::to_plain_text;
-use super::names::{parse_names, date_parts};
+use super::names::{date_parts, parse_names};
 
 const IGNORED_TYPES: [&str; 2] = ["comment", "preamble"];
 
@@ -26,7 +26,10 @@ impl Reader<'_> {
 
     fn word(&mut self) -> String {
         let start = self.index;
-        while self.peek().is_some_and(|character| character.is_alphanumeric() || "_-:.+/'".contains(character)) {
+        while self
+            .peek()
+            .is_some_and(|character| character.is_alphanumeric() || "_-:.+/'".contains(character))
+        {
             self.index += 1;
         }
         self.characters[start..self.index].iter().collect()
@@ -152,7 +155,9 @@ impl Reader<'_> {
 
 fn csl_type(bibtex_type: &str, fields: &HashMap<String, String>) -> &'static str {
     match bibtex_type {
-        "article" if fields.contains_key("journal") || fields.contains_key("journaltitle") => "article-journal",
+        "article" if fields.contains_key("journal") || fields.contains_key("journaltitle") => {
+            "article-journal"
+        }
         "article" => "article",
         "book" | "mvbook" | "booklet" | "manual" | "proceedings" | "collection" => "book",
         "inbook" | "incollection" | "inreference" => "chapter",
@@ -200,18 +205,29 @@ fn to_csl(bibtex_type: &str, key: &str, raw_fields: Vec<(String, String)>) -> Va
             continue;
         }
         if let Some(value) = fields.get(*bibtex_name) {
-            let text = if matches!(*bibtex_name, "url" | "doi") { value.trim().to_string() } else { to_plain_text(value) };
+            let text = if matches!(*bibtex_name, "url" | "doi") {
+                value.trim().to_string()
+            } else {
+                to_plain_text(value)
+            };
             if !text.is_empty() {
                 csl.insert(csl_name.to_string(), json!(text));
             }
         }
     }
     if let Some(number) = fields.get("number").or_else(|| fields.get("issue")) {
-        let field = if csl.get("type").and_then(Value::as_str) == Some("article-journal") { "issue" } else { "number" };
+        let field = if csl.get("type").and_then(Value::as_str) == Some("article-journal") {
+            "issue"
+        } else {
+            "number"
+        };
         csl.insert(field.to_string(), json!(to_plain_text(number)));
     }
     if let Some(pages) = fields.get("pages") {
-        csl.insert("page".to_string(), json!(to_plain_text(pages).replace('\u{2013}', "-")));
+        csl.insert(
+            "page".to_string(),
+            json!(to_plain_text(pages).replace('\u{2013}', "-")),
+        );
     }
     for role in ["author", "editor", "translator"] {
         if let Some(value) = fields.get(role) {
@@ -235,7 +251,11 @@ fn to_csl(bibtex_type: &str, key: &str, raw_fields: Vec<(String, String)>) -> Va
 
 pub fn parse(text: &str) -> Vec<Value> {
     let mut macros = HashMap::new();
-    let mut reader = Reader { characters: text.chars().collect(), index: 0, macros: &mut macros };
+    let mut reader = Reader {
+        characters: text.chars().collect(),
+        index: 0,
+        macros: &mut macros,
+    };
     let mut items = Vec::new();
     while reader.index < reader.characters.len() {
         if reader.peek() != Some('@') {

@@ -1,17 +1,25 @@
+use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
-use axum::Json;
 use chrono::NaiveDateTime;
 use serde::Serialize;
 
-use super::{internal_error, marking, policy, purge, ApiError, TrashKind};
+use super::{ApiError, TrashKind, internal_error, marking, policy, purge};
+use crate::AppState;
 use crate::accounts::signed_in::ActingAccount;
 use crate::db::sql;
-use crate::AppState;
 
 const TIMESTAMP_FORMAT: &str = "%Y-%m-%d %H:%M:%S";
 
-type EntryRow = (String, String, String, String, Option<String>, String, Option<String>);
+type EntryRow = (
+    String,
+    String,
+    String,
+    String,
+    Option<String>,
+    String,
+    Option<String>,
+);
 
 #[derive(Serialize)]
 pub struct TrashEntry {
@@ -38,22 +46,41 @@ pub struct EmptiedTrash {
 
 fn expiry(deleted_at: &str, retention_days: i64) -> Option<String> {
     let deleted = NaiveDateTime::parse_from_str(deleted_at, TIMESTAMP_FORMAT).ok()?;
-    Some((deleted + chrono::Duration::days(retention_days)).format(TIMESTAMP_FORMAT).to_string())
+    Some(
+        (deleted + chrono::Duration::days(retention_days))
+            .format(TIMESTAMP_FORMAT)
+            .to_string(),
+    )
 }
 
-async fn owned_entry(state: &AppState, entry_id: &str, owner_id: &str) -> Result<(TrashKind, String), ApiError> {
-    let (kind, item_id) = sqlx::query_as::<_, (String, String)>(sql("SELECT kind, item_id FROM trash_items WHERE id = $1 AND owner_id = $2"))
-        .bind(entry_id)
-        .bind(owner_id)
-        .fetch_optional(&state.db)
-        .await
-        .map_err(internal_error)?
-        .ok_or((StatusCode::NOT_FOUND, "This item is no longer in the trash".to_string()))?;
-    let kind = TrashKind::parse(&kind).ok_or((StatusCode::NOT_FOUND, "This item is no longer in the trash".to_string()))?;
+async fn owned_entry(
+    state: &AppState,
+    entry_id: &str,
+    owner_id: &str,
+) -> Result<(TrashKind, String), ApiError> {
+    let (kind, item_id) = sqlx::query_as::<_, (String, String)>(sql(
+        "SELECT kind, item_id FROM trash_items WHERE id = $1 AND owner_id = $2",
+    ))
+    .bind(entry_id)
+    .bind(owner_id)
+    .fetch_optional(&state.db)
+    .await
+    .map_err(internal_error)?
+    .ok_or((
+        StatusCode::NOT_FOUND,
+        "This item is no longer in the trash".to_string(),
+    ))?;
+    let kind = TrashKind::parse(&kind).ok_or((
+        StatusCode::NOT_FOUND,
+        "This item is no longer in the trash".to_string(),
+    ))?;
     Ok((kind, item_id))
 }
 
-pub async fn list_trash(State(state): State<AppState>, ActingAccount(owner_id): ActingAccount) -> Result<Json<TrashListing>, ApiError> {
+pub async fn list_trash(
+    State(state): State<AppState>,
+    ActingAccount(owner_id): ActingAccount,
+) -> Result<Json<TrashListing>, ApiError> {
     purge::remove_orphans(&state).await;
     let retention_days = policy::retention_days(&state).await;
 
@@ -70,18 +97,25 @@ pub async fn list_trash(State(state): State<AppState>, ActingAccount(owner_id): 
 
     let items = rows
         .into_iter()
-        .map(|(id, kind, item_id, name, original_folder_name, deleted_at, deleted_by_name)| TrashEntry {
-            expires_at: expiry(&deleted_at, retention_days),
-            id,
-            kind,
-            item_id,
-            name,
-            original_folder_name,
-            deleted_at,
-            deleted_by_name,
-        })
+        .map(
+            |(id, kind, item_id, name, original_folder_name, deleted_at, deleted_by_name)| {
+                TrashEntry {
+                    expires_at: expiry(&deleted_at, retention_days),
+                    id,
+                    kind,
+                    item_id,
+                    name,
+                    original_folder_name,
+                    deleted_at,
+                    deleted_by_name,
+                }
+            },
+        )
         .collect();
-    Ok(Json(TrashListing { retention_days, items }))
+    Ok(Json(TrashListing {
+        retention_days,
+        items,
+    }))
 }
 
 pub async fn restore_entry(
@@ -115,12 +149,17 @@ pub async fn delete_entry(
     Ok(StatusCode::NO_CONTENT)
 }
 
-pub async fn empty_trash(State(state): State<AppState>, ActingAccount(owner_id): ActingAccount) -> Result<Json<EmptiedTrash>, ApiError> {
-    let entries = sqlx::query_as::<_, (String, String, String)>(sql("SELECT id, kind, item_id FROM trash_items WHERE owner_id = $1"))
-        .bind(&owner_id)
-        .fetch_all(&state.db)
-        .await
-        .map_err(internal_error)?;
+pub async fn empty_trash(
+    State(state): State<AppState>,
+    ActingAccount(owner_id): ActingAccount,
+) -> Result<Json<EmptiedTrash>, ApiError> {
+    let entries = sqlx::query_as::<_, (String, String, String)>(sql(
+        "SELECT id, kind, item_id FROM trash_items WHERE owner_id = $1",
+    ))
+    .bind(&owner_id)
+    .fetch_all(&state.db)
+    .await
+    .map_err(internal_error)?;
     let deleted = purge::purge_entries(&state, entries).await;
     Ok(Json(EmptiedTrash { deleted }))
 }

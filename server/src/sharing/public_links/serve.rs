@@ -1,10 +1,10 @@
 use axum::body::Body;
 use axum::extract::{Path, State};
-use axum::http::{header, HeaderMap, StatusCode};
+use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 
 use super::target::{self, record_view};
-use super::{cache, Format};
+use super::{Format, cache};
 use crate::AppState;
 
 fn not_found() -> Response {
@@ -15,7 +15,10 @@ fn pdf_response(slug: &str, fingerprint: &str, bytes: Vec<u8>) -> Response {
     Response::builder()
         .status(StatusCode::OK)
         .header(header::CONTENT_TYPE, "application/pdf")
-        .header(header::CONTENT_DISPOSITION, format!("inline; filename=\"{slug}.pdf\""))
+        .header(
+            header::CONTENT_DISPOSITION,
+            format!("inline; filename=\"{slug}.pdf\""),
+        )
         .header(header::CACHE_CONTROL, "no-cache")
         .header(header::ETAG, format!("\"{fingerprint}\""))
         .body(Body::from(bytes))
@@ -34,10 +37,19 @@ fn matches_etag(headers: &HeaderMap, fingerprint: &str) -> bool {
     headers
         .get(header::IF_NONE_MATCH)
         .and_then(|value| value.to_str().ok())
-        .is_some_and(|value| value.split(',').any(|tag| tag.trim().trim_start_matches("W/") == format!("\"{fingerprint}\"")))
+        .is_some_and(|value| {
+            value
+                .split(',')
+                .any(|tag| tag.trim().trim_start_matches("W/") == format!("\"{fingerprint}\""))
+        })
 }
 
-async fn fresh_response(state: &AppState, link_id: &str, slug: &str, headers: &HeaderMap) -> Option<Response> {
+async fn fresh_response(
+    state: &AppState,
+    link_id: &str,
+    slug: &str,
+    headers: &HeaderMap,
+) -> Option<Response> {
     let (fingerprint, bytes) = cache::fresh(link_id)?;
     record_view(state, link_id, Format::Pdf).await;
     if matches_etag(headers, &fingerprint) {
@@ -46,7 +58,11 @@ async fn fresh_response(state: &AppState, link_id: &str, slug: &str, headers: &H
     Some(pdf_response(slug, &fingerprint, bytes))
 }
 
-pub async fn serve_pdf(State(state): State<AppState>, Path(slug): Path<String>, headers: HeaderMap) -> Response {
+pub async fn serve_pdf(
+    State(state): State<AppState>,
+    Path(slug): Path<String>,
+    headers: HeaderMap,
+) -> Response {
     let Some(link) = target::find(&state, &slug, Format::Pdf).await else {
         return not_found();
     };
@@ -102,6 +118,10 @@ pub async fn serve_pdf(State(state): State<AppState>, Path(slug): Path<String>, 
 fn unavailable(slug: &str, previous: Option<(String, Vec<u8>)>) -> Response {
     match previous {
         Some((cached_fingerprint, bytes)) => pdf_response(slug, &cached_fingerprint, bytes),
-        None => (StatusCode::UNPROCESSABLE_ENTITY, "This document has errors and cannot be compiled right now").into_response(),
+        None => (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "This document has errors and cannot be compiled right now",
+        )
+            .into_response(),
     }
 }

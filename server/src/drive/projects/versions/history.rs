@@ -3,10 +3,12 @@ use std::collections::BTreeSet;
 use serde::Serialize;
 use uuid::Uuid;
 
-use crate::db::{sql, sql_owned};
-use crate::drive::people::{load_people, PersonSummary};
-use crate::drive::documents::versions::{is_plain_auto_save, split_ids, started_recently, KIND_AUTO};
 use crate::AppState;
+use crate::db::{sql, sql_owned};
+use crate::drive::documents::versions::{
+    KIND_AUTO, is_plain_auto_save, split_ids, started_recently,
+};
+use crate::drive::people::{PersonSummary, load_people};
 
 use super::snapshot::{self, Snapshot};
 
@@ -44,11 +46,12 @@ pub struct NewProjectVersion<'a> {
     pub label: Option<&'a str>,
 }
 
-const VERSION_COLUMNS: &str =
-    "SELECT id, project_id, user_id, created_at, updated_at, kind, label, editor_ids, entrypoint, fingerprint FROM project_versions";
+const VERSION_COLUMNS: &str = "SELECT id, project_id, user_id, created_at, updated_at, kind, label, editor_ids, entrypoint, fingerprint FROM project_versions";
 
 fn timestamp() -> String {
-    chrono::Utc::now().format("%Y-%m-%d %H:%M:%S%.3f").to_string()
+    chrono::Utc::now()
+        .format("%Y-%m-%d %H:%M:%S%.3f")
+        .to_string()
 }
 
 async fn to_views(state: &AppState, rows: Vec<VersionRow>) -> Vec<ProjectVersionView> {
@@ -67,7 +70,10 @@ async fn to_views(state: &AppState, rows: Vec<VersionRow>) -> Vec<ProjectVersion
             }
             ProjectVersionView {
                 author: directory.get(&row.user_id).cloned(),
-                editors: editor_list.iter().filter_map(|editor_id| directory.get(editor_id).cloned()).collect(),
+                editors: editor_list
+                    .iter()
+                    .filter_map(|editor_id| directory.get(editor_id).cloned())
+                    .collect(),
                 id: row.id,
                 project_id: row.project_id,
                 created_at: row.created_at,
@@ -80,23 +86,38 @@ async fn to_views(state: &AppState, rows: Vec<VersionRow>) -> Vec<ProjectVersion
         .collect()
 }
 
-pub async fn list_versions(state: &AppState, project_id: &str) -> Result<Vec<ProjectVersionView>, sqlx::Error> {
-    let rows = sqlx::query_as::<_, VersionRow>(sql_owned(format!("{VERSION_COLUMNS} WHERE project_id = $1 ORDER BY created_at DESC, id DESC")))
-        .bind(project_id)
-        .fetch_all(&state.db)
-        .await?;
+pub async fn list_versions(
+    state: &AppState,
+    project_id: &str,
+) -> Result<Vec<ProjectVersionView>, sqlx::Error> {
+    let rows = sqlx::query_as::<_, VersionRow>(sql_owned(format!(
+        "{VERSION_COLUMNS} WHERE project_id = $1 ORDER BY created_at DESC, id DESC"
+    )))
+    .bind(project_id)
+    .fetch_all(&state.db)
+    .await?;
     Ok(to_views(state, rows).await)
 }
 
-pub async fn find_row(state: &AppState, project_id: &str, version_id: &str) -> Result<Option<VersionRow>, sqlx::Error> {
-    sqlx::query_as::<_, VersionRow>(sql_owned(format!("{VERSION_COLUMNS} WHERE id = $1 AND project_id = $2")))
-        .bind(version_id)
-        .bind(project_id)
-        .fetch_optional(&state.db)
-        .await
+pub async fn find_row(
+    state: &AppState,
+    project_id: &str,
+    version_id: &str,
+) -> Result<Option<VersionRow>, sqlx::Error> {
+    sqlx::query_as::<_, VersionRow>(sql_owned(format!(
+        "{VERSION_COLUMNS} WHERE id = $1 AND project_id = $2"
+    )))
+    .bind(version_id)
+    .bind(project_id)
+    .fetch_optional(&state.db)
+    .await
 }
 
-pub async fn find_version(state: &AppState, project_id: &str, version_id: &str) -> Result<Option<ProjectVersionView>, sqlx::Error> {
+pub async fn find_version(
+    state: &AppState,
+    project_id: &str,
+    version_id: &str,
+) -> Result<Option<ProjectVersionView>, sqlx::Error> {
     Ok(match find_row(state, project_id, version_id).await? {
         Some(row) => to_views(state, vec![row]).await.pop(),
         None => None,
@@ -104,10 +125,12 @@ pub async fn find_version(state: &AppState, project_id: &str, version_id: &str) 
 }
 
 async fn latest_row(state: &AppState, project_id: &str) -> Result<Option<VersionRow>, sqlx::Error> {
-    sqlx::query_as::<_, VersionRow>(sql_owned(format!("{VERSION_COLUMNS} WHERE project_id = $1 ORDER BY created_at DESC, id DESC LIMIT 1")))
-        .bind(project_id)
-        .fetch_optional(&state.db)
-        .await
+    sqlx::query_as::<_, VersionRow>(sql_owned(format!(
+        "{VERSION_COLUMNS} WHERE project_id = $1 ORDER BY created_at DESC, id DESC LIMIT 1"
+    )))
+    .bind(project_id)
+    .fetch_optional(&state.db)
+    .await
 }
 
 fn can_merge(latest: &VersionRow, version: &NewProjectVersion<'_>) -> bool {
@@ -120,23 +143,35 @@ fn joined_ids(editors: BTreeSet<String>) -> String {
     editors.into_iter().collect::<Vec<_>>().join(",")
 }
 
-pub async fn save_version(state: &AppState, version: NewProjectVersion<'_>, snapshot: &Snapshot) -> Result<Option<String>, sqlx::Error> {
+pub async fn save_version(
+    state: &AppState,
+    version: NewProjectVersion<'_>,
+    snapshot: &Snapshot,
+) -> Result<Option<String>, sqlx::Error> {
     let latest = latest_row(state, version.project_id).await?;
-    if latest.as_ref().is_some_and(|latest| latest.fingerprint == snapshot.fingerprint) {
+    if latest
+        .as_ref()
+        .is_some_and(|latest| latest.fingerprint == snapshot.fingerprint)
+    {
         return Ok(None);
     }
 
-    let mut editors = crate::drive::activity::take_editors_in_rooms_starting_with(&format!("project:{}:", version.project_id));
+    let mut editors = crate::drive::activity::take_editors_in_rooms_starting_with(&format!(
+        "project:{}:",
+        version.project_id
+    ));
     editors.insert(version.author_id.to_string());
 
     let mut transaction = state.db.begin().await?;
     let version_id = match latest.filter(|latest| can_merge(latest, &version)) {
         Some(latest) => {
             editors.extend(split_ids(&latest.editor_ids));
-            sqlx::query(sql("DELETE FROM project_version_files WHERE version_id = $1"))
-                .bind(&latest.id)
-                .execute(&mut *transaction)
-                .await?;
+            sqlx::query(sql(
+                "DELETE FROM project_version_files WHERE version_id = $1",
+            ))
+            .bind(&latest.id)
+            .execute(&mut *transaction)
+            .await?;
             sqlx::query(sql(
                 "UPDATE project_versions SET user_id = $1, editor_ids = $2, updated_at = $3, entrypoint = $4, fingerprint = $5 WHERE id = $6",
             ))
@@ -170,7 +205,13 @@ pub async fn save_version(state: &AppState, version: NewProjectVersion<'_>, snap
             version_id
         }
     };
-    snapshot::store_files(&mut transaction, version.project_id, &version_id, &snapshot.files).await?;
+    snapshot::store_files(
+        &mut transaction,
+        version.project_id,
+        &version_id,
+        &snapshot.files,
+    )
+    .await?;
     transaction.commit().await?;
 
     super::retention::enforce_limit(state, version.project_id).await?;
@@ -183,7 +224,12 @@ pub async fn save_when_leaving(state: &AppState, project_id: &str, user_id: &str
     }
     let result = match snapshot::capture(state, project_id).await {
         Ok(snapshot) => {
-            let version = NewProjectVersion { project_id, author_id: user_id, kind: KIND_AUTO, label: None };
+            let version = NewProjectVersion {
+                project_id,
+                author_id: user_id,
+                kind: KIND_AUTO,
+                label: None,
+            };
             save_version(state, version, &snapshot).await.map(|_| ())
         }
         Err(error) => Err(error),

@@ -1,15 +1,15 @@
+use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
-use axum::Json;
 use axum_extra::extract::cookie::{CookieJar, SignedCookieJar};
 use serde::Deserialize;
 
+use crate::AppState;
 use crate::accounts::client_info::ClientInfo;
 use crate::accounts::email_code::CODE_ATTEMPT_RULES;
 use crate::accounts::email_tokens::{self, TokenPurpose, VERIFY_EMAIL_CODE_MINUTES};
 use crate::accounts::{lookup, sign_in};
 use crate::db::sql;
-use crate::AppState;
 
 const VERIFY_CODE_SCOPE: &str = "verify_email_code";
 
@@ -31,26 +31,54 @@ pub struct ResendVerificationRequest {
     pub email: Option<String>,
 }
 
-pub async fn send_verification(state: &AppState, user_id: &str, username: &str, email: &str) -> Result<(), ApiError> {
+pub async fn send_verification(
+    state: &AppState,
+    user_id: &str,
+    username: &str,
+    email: &str,
+) -> Result<(), ApiError> {
     if !crate::accounts::auth_settings::email_links_available(state) {
-        return Err((StatusCode::SERVICE_UNAVAILABLE, "Email is not configured on this server".to_string()));
+        return Err((
+            StatusCode::SERVICE_UNAVAILABLE,
+            "Email is not configured on this server".to_string(),
+        ));
     }
     let token = email_tokens::issue(state, user_id, email, TokenPurpose::VerifyEmail)
         .await
         .map_err(crate::http::server_errors::hidden)?;
-    let link = crate::http::site_url::link(&format!("/verify-email?token={token}")).unwrap_or_default();
+    let link =
+        crate::http::site_url::link(&format!("/verify-email?token={token}")).unwrap_or_default();
     let code = email_tokens::issue_code(state, user_id, email, TokenPurpose::VerifyEmailCode)
         .await
         .map_err(crate::http::server_errors::hidden)?;
 
     state
         .mailer
-        .send(email, crate::email::messages::email_verification(&crate::email::brand::load(state).await, username, &link, &code, VERIFY_EMAIL_CODE_MINUTES))
+        .send(
+            email,
+            crate::email::messages::email_verification(
+                &crate::email::brand::load(state).await,
+                username,
+                &link,
+                &code,
+                VERIFY_EMAIL_CODE_MINUTES,
+            ),
+        )
         .await
-        .map_err(|error| (StatusCode::BAD_GATEWAY, format!("Could not send the email: {error}")))
+        .map_err(|error| {
+            (
+                StatusCode::BAD_GATEWAY,
+                format!("Could not send the email: {error}"),
+            )
+        })
 }
 
-pub async fn send_verification_quietly(state: &AppState, user_id: &str, username: &str, email: &str) {
+pub async fn send_verification_quietly(
+    state: &AppState,
+    user_id: &str,
+    username: &str,
+    email: &str,
+) {
     if !crate::accounts::auth_settings::email_links_available(state) {
         return;
     }
@@ -63,23 +91,35 @@ pub async fn verify_email(
     State(state): State<AppState>,
     Json(payload): Json<VerifyEmailRequest>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    let invalid = (StatusCode::BAD_REQUEST, "This verification link is invalid or has expired".to_string());
-    let consumed = email_tokens::consume(&state, &payload.token, TokenPurpose::VerifyEmail).await.ok_or(invalid)?;
+    let invalid = (
+        StatusCode::BAD_REQUEST,
+        "This verification link is invalid or has expired".to_string(),
+    );
+    let consumed = email_tokens::consume(&state, &payload.token, TokenPurpose::VerifyEmail)
+        .await
+        .ok_or(invalid)?;
 
     if mark_verified(&state, &consumed.user_id, &consumed.email).await? == 0 {
-        return Err((StatusCode::BAD_REQUEST, "This link was sent to an email address the account no longer uses".to_string()));
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "This link was sent to an email address the account no longer uses".to_string(),
+        ));
     }
-    Ok(Json(serde_json::json!({ "verified": true, "email": consumed.email })))
+    Ok(Json(
+        serde_json::json!({ "verified": true, "email": consumed.email }),
+    ))
 }
 
 async fn mark_verified(state: &AppState, user_id: &str, email: &str) -> Result<u64, ApiError> {
-    sqlx::query(sql("UPDATE users SET email_verified = 1 WHERE id = $1 AND LOWER(email) = LOWER($2)"))
-        .bind(user_id)
-        .bind(email)
-        .execute(&state.db)
-        .await
-        .map(|result| result.rows_affected())
-        .map_err(crate::http::server_errors::hidden)
+    sqlx::query(sql(
+        "UPDATE users SET email_verified = 1 WHERE id = $1 AND LOWER(email) = LOWER($2)",
+    ))
+    .bind(user_id)
+    .bind(email)
+    .execute(&state.db)
+    .await
+    .map(|result| result.rows_affected())
+    .map_err(crate::http::server_errors::hidden)
 }
 
 pub async fn verify_with_code(
@@ -89,16 +129,34 @@ pub async fn verify_with_code(
     Json(payload): Json<VerifyCodeRequest>,
 ) -> Result<(CookieJar, Json<sign_in::SignInResult>), ApiError> {
     let email = payload.email.trim();
-    state.login_guard.ensure_allowed(VERIFY_CODE_SCOPE, email, &client.ip_address)?;
+    state
+        .login_guard
+        .ensure_allowed(VERIFY_CODE_SCOPE, email, &client.ip_address)?;
 
-    let invalid = (StatusCode::BAD_REQUEST, "The code is wrong or has expired".to_string());
+    let invalid = (
+        StatusCode::BAD_REQUEST,
+        "The code is wrong or has expired".to_string(),
+    );
     let user = lookup::user_by_email(&state, email).await?;
     let consumed = match &user {
-        Some(user) => email_tokens::consume_code(&state, &user.id, &payload.code, TokenPurpose::VerifyEmailCode).await,
+        Some(user) => {
+            email_tokens::consume_code(
+                &state,
+                &user.id,
+                &payload.code,
+                TokenPurpose::VerifyEmailCode,
+            )
+            .await
+        }
         None => None,
     };
     let (Some(user), Some(consumed)) = (user, consumed) else {
-        state.login_guard.record_failure(VERIFY_CODE_SCOPE, email, &client.ip_address, CODE_ATTEMPT_RULES);
+        state.login_guard.record_failure(
+            VERIFY_CODE_SCOPE,
+            email,
+            &client.ip_address,
+            CODE_ATTEMPT_RULES,
+        );
         return Err(invalid);
     };
     if mark_verified(&state, &user.id, &consumed.email).await? == 0 {
@@ -106,7 +164,15 @@ pub async fn verify_with_code(
     }
 
     state.login_guard.record_success(VERIFY_CODE_SCOPE, email);
-    sign_in::complete(&state, jar, &user, sign_in::FirstStep::EmailCode, false, &client).await
+    sign_in::complete(
+        &state,
+        jar,
+        &user,
+        sign_in::FirstStep::EmailCode,
+        false,
+        &client,
+    )
+    .await
 }
 
 pub async fn resend_verification(
@@ -114,11 +180,18 @@ pub async fn resend_verification(
     jar: SignedCookieJar,
     Json(payload): Json<ResendVerificationRequest>,
 ) -> Result<StatusCode, ApiError> {
-    let session_user = jar.get("session_user_id").map(|cookie| cookie.value().to_string());
+    let session_user = jar
+        .get("session_user_id")
+        .map(|cookie| cookie.value().to_string());
     let user = match (session_user, payload.email) {
         (Some(user_id), _) => lookup::user_by_id(&state, &user_id).await?,
         (None, Some(email)) => lookup::user_by_email(&state, &email).await?,
-        (None, None) => return Err((StatusCode::BAD_REQUEST, "Enter your email address".to_string())),
+        (None, None) => {
+            return Err((
+                StatusCode::BAD_REQUEST,
+                "Enter your email address".to_string(),
+            ));
+        }
     };
 
     let Some(user) = user.filter(|user| user.email_verified == 0) else {

@@ -1,17 +1,17 @@
 use std::time::Duration;
 
+use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
-use axum::Json;
 use axum_extra::extract::cookie::CookieJar;
 use serde::Deserialize;
 
+use crate::AppState;
 use crate::accounts::client_info::ClientInfo;
-use crate::accounts::email_tokens::{self, TokenPurpose, SIGN_IN_CODE_MINUTES};
+use crate::accounts::email_tokens::{self, SIGN_IN_CODE_MINUTES, TokenPurpose};
 use crate::accounts::login_guard::LockoutRules;
 use crate::accounts::{auth_settings, lookup, sign_in};
 use crate::db::sql;
-use crate::AppState;
 
 type ApiError = (StatusCode, String);
 
@@ -44,7 +44,10 @@ async fn ensure_available(state: &AppState) -> Result<(), ApiError> {
     if auth_settings::email_code_login_available(state, &settings) {
         Ok(())
     } else {
-        Err((StatusCode::SERVICE_UNAVAILABLE, "Sign-in with an email code is not available on this server".to_string()))
+        Err((
+            StatusCode::SERVICE_UNAVAILABLE,
+            "Sign-in with an email code is not available on this server".to_string(),
+        ))
     }
 }
 
@@ -55,8 +58,12 @@ pub async fn request_code(
 ) -> Result<StatusCode, ApiError> {
     ensure_available(&state).await?;
     let email = payload.email.trim();
-    state.login_guard.ensure_allowed(REQUEST_SCOPE, email, &client.ip_address)?;
-    state.login_guard.record_failure(REQUEST_SCOPE, email, &client.ip_address, REQUEST_RULES);
+    state
+        .login_guard
+        .ensure_allowed(REQUEST_SCOPE, email, &client.ip_address)?;
+    state
+        .login_guard
+        .record_failure(REQUEST_SCOPE, email, &client.ip_address, REQUEST_RULES);
 
     let Some(user) = lookup::user_by_email(&state, email).await? else {
         return Ok(StatusCode::ACCEPTED);
@@ -68,7 +75,12 @@ pub async fn request_code(
     let code = email_tokens::issue_code(&state, &user.id, &user.email, TokenPurpose::SignInCode)
         .await
         .map_err(crate::http::server_errors::hidden)?;
-    let message = crate::email::messages::sign_in_code(&crate::email::brand::load(&state).await, &user.username, &code, SIGN_IN_CODE_MINUTES);
+    let message = crate::email::messages::sign_in_code(
+        &crate::email::brand::load(&state).await,
+        &user.username,
+        &code,
+        SIGN_IN_CODE_MINUTES,
+    );
     if let Err(error) = state.mailer.send(&user.email, message).await {
         tracing::warn!("Sign-in code email to {} failed: {error}", user.email);
     }
@@ -83,16 +95,29 @@ pub async fn sign_in_with_code(
 ) -> Result<(CookieJar, Json<sign_in::SignInResult>), ApiError> {
     ensure_available(&state).await?;
     let email = payload.email.trim();
-    state.login_guard.ensure_allowed(VERIFY_SCOPE, email, &client.ip_address)?;
+    state
+        .login_guard
+        .ensure_allowed(VERIFY_SCOPE, email, &client.ip_address)?;
 
-    let invalid = (StatusCode::UNAUTHORIZED, "The code is wrong or has expired".to_string());
+    let invalid = (
+        StatusCode::UNAUTHORIZED,
+        "The code is wrong or has expired".to_string(),
+    );
     let user = lookup::user_by_email(&state, email).await?;
     let consumed = match &user {
-        Some(user) => email_tokens::consume_code(&state, &user.id, &payload.code, TokenPurpose::SignInCode).await,
+        Some(user) => {
+            email_tokens::consume_code(&state, &user.id, &payload.code, TokenPurpose::SignInCode)
+                .await
+        }
         None => None,
     };
     let (Some(user), Some(consumed)) = (user, consumed) else {
-        state.login_guard.record_failure(VERIFY_SCOPE, email, &client.ip_address, CODE_ATTEMPT_RULES);
+        state.login_guard.record_failure(
+            VERIFY_SCOPE,
+            email,
+            &client.ip_address,
+            CODE_ATTEMPT_RULES,
+        );
         return Err(invalid);
     };
     if !consumed.email.eq_ignore_ascii_case(&user.email) {
@@ -109,5 +134,13 @@ pub async fn sign_in_with_code(
 
     state.login_guard.record_success(VERIFY_SCOPE, email);
     state.login_guard.record_success(REQUEST_SCOPE, email);
-    sign_in::complete(&state, jar, &user, sign_in::FirstStep::EmailCode, false, &client).await
+    sign_in::complete(
+        &state,
+        jar,
+        &user,
+        sign_in::FirstStep::EmailCode,
+        false,
+        &client,
+    )
+    .await
 }

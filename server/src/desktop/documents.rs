@@ -1,6 +1,6 @@
-use super::*;
-use super::projects::files::{ConflictResponse, PushFileResponse, PushOutcome};
 use super::projects::ProjectSummary;
+use super::projects::files::{ConflictResponse, PushFileResponse, PushOutcome};
+use super::*;
 use crate::db::sql;
 
 #[derive(Serialize)]
@@ -46,14 +46,16 @@ pub async fn list_documents(
 
     Ok(Json(
         rows.into_iter()
-            .map(|(id, title, folder_id, updated_at, thumbnail_svg)| CloudDocument {
-                id,
-                title,
-                folder_id,
-                role: "owner".to_string(),
-                updated_at,
-                thumbnail_svg,
-            })
+            .map(
+                |(id, title, folder_id, updated_at, thumbnail_svg)| CloudDocument {
+                    id,
+                    title,
+                    folder_id,
+                    role: "owner".to_string(),
+                    updated_at,
+                    thumbnail_svg,
+                },
+            )
             .collect(),
     ))
 }
@@ -80,11 +82,11 @@ pub async fn list_shared(
     .await
     .map_err(crate::http::server_errors::hidden)?;
 
-    let projects = sqlx::query_as::<_, (String, String, String, String, String)>(
-        sql("SELECT p.id, p.name, p.entrypoint, p.updated_at, c.role FROM projects p \
+    let projects = sqlx::query_as::<_, (String, String, String, String, String)>(sql(
+        "SELECT p.id, p.name, p.entrypoint, p.updated_at, c.role FROM projects p \
          INNER JOIN project_collaborators c ON c.project_id = p.id AND c.user_id = $1 \
-         WHERE p.deleted_at IS NULL ORDER BY p.updated_at DESC"),
-    )
+         WHERE p.deleted_at IS NULL ORDER BY p.updated_at DESC",
+    ))
     .bind(&user_id)
     .fetch_all(&state.db)
     .await
@@ -93,14 +95,16 @@ pub async fn list_shared(
     Ok(Json(SharedItems {
         documents: documents
             .into_iter()
-            .map(|(id, title, folder_id, updated_at, role, thumbnail_svg)| CloudDocument {
-                id,
-                title,
-                folder_id,
-                role,
-                updated_at,
-                thumbnail_svg,
-            })
+            .map(
+                |(id, title, folder_id, updated_at, role, thumbnail_svg)| CloudDocument {
+                    id,
+                    title,
+                    folder_id,
+                    role,
+                    updated_at,
+                    thumbnail_svg,
+                },
+            )
             .collect(),
         projects: projects
             .into_iter()
@@ -121,11 +125,18 @@ async fn document_role(
     document_id: &str,
     user_id: &str,
 ) -> Result<(String, String, String), (StatusCode, String)> {
-    let (document, role) = crate::sharing::access::document_role(state, document_id, &Some(user_id.to_string()))
+    let (document, role) =
+        crate::sharing::access::document_role(state, document_id, &Some(user_id.to_string()))
+            .await
+            .ok_or((StatusCode::NOT_FOUND, "Document not found".to_string()))?;
+    let content = crate::drive::documents::stored_content(state, document_id)
         .await
-        .ok_or((StatusCode::NOT_FOUND, "Document not found".to_string()))?;
-    let content = crate::drive::documents::stored_content(state, document_id).await.unwrap_or_default();
-    Ok((role.as_str().to_string(), document.title, decode_text_blob(&content)))
+        .unwrap_or_default();
+    Ok((
+        role.as_str().to_string(),
+        document.title,
+        decode_text_blob(&content),
+    ))
 }
 
 #[derive(Serialize)]
@@ -156,9 +167,12 @@ pub async fn pull_document(
 ) -> Result<Json<DocumentContent>, (StatusCode, String)> {
     let user_id = authenticate(&state, &headers).await?;
     let (role, title, stored_content) = document_role(&state, &id, &user_id).await?;
-    let content = crate::realtime::live_documents::live_text(&state, &crate::realtime::live_documents::document_room(&id))
-        .await
-        .unwrap_or(stored_content);
+    let content = crate::realtime::live_documents::live_text(
+        &state,
+        &crate::realtime::live_documents::document_room(&id),
+    )
+    .await
+    .unwrap_or(stored_content);
     let language = document_language(&state, &id).await;
 
     Ok(Json(DocumentContent {
@@ -191,7 +205,9 @@ pub async fn push_document(
     }
 
     let room = crate::realtime::live_documents::document_room(&id);
-    let current = crate::realtime::live_documents::live_text(&state, &room).await.unwrap_or(stored_content);
+    let current = crate::realtime::live_documents::live_text(&state, &room)
+        .await
+        .unwrap_or(stored_content);
 
     let server_hash = content_hash(current.as_bytes());
     let incoming_hash = content_hash(payload.content.as_bytes());
@@ -214,21 +230,30 @@ pub async fn push_document(
 
     let now = chrono::Utc::now().format("%Y-%m-%d %H:%M:%S").to_string();
 
-    let stored_blob = sqlx::query_as::<_, (Option<Vec<u8>>,)>(sql("SELECT content FROM documents WHERE id = $1"))
-        .bind(&id)
-        .fetch_optional(&state.db)
-        .await
-        .map_err(crate::http::server_errors::hidden)?
-        .and_then(|(content,)| content);
-    let merged_blob = crate::realtime::live_documents::store_text(&state, &room, stored_blob.as_deref(), &payload.content).await;
+    let stored_blob =
+        sqlx::query_as::<_, (Option<Vec<u8>>,)>(sql("SELECT content FROM documents WHERE id = $1"))
+            .bind(&id)
+            .fetch_optional(&state.db)
+            .await
+            .map_err(crate::http::server_errors::hidden)?
+            .and_then(|(content,)| content);
+    let merged_blob = crate::realtime::live_documents::store_text(
+        &state,
+        &room,
+        stored_blob.as_deref(),
+        &payload.content,
+    )
+    .await;
 
-    sqlx::query(sql("UPDATE documents SET content = $1, updated_at = $2 WHERE id = $3"))
-        .bind(&merged_blob)
-        .bind(&now)
-        .bind(&id)
-        .execute(&state.db)
-        .await
-        .map_err(crate::http::server_errors::hidden)?;
+    sqlx::query(sql(
+        "UPDATE documents SET content = $1, updated_at = $2 WHERE id = $3",
+    ))
+    .bind(&merged_blob)
+    .bind(&now)
+    .bind(&id)
+    .execute(&state.db)
+    .await
+    .map_err(crate::http::server_errors::hidden)?;
 
     crate::drive::activity::mark_document_edited(&state, &id, Some(&user_id)).await;
     let owner_id = document_owner(&state, &id).await.unwrap_or(user_id);
@@ -307,7 +332,9 @@ pub async fn move_document(
         owned_folder(&state, folder_id, &user_id).await?;
     }
 
-    sqlx::query(sql("UPDATE documents SET folder_id = $1 WHERE id = $2 AND owner_id = $3"))
+    sqlx::query(sql(
+        "UPDATE documents SET folder_id = $1 WHERE id = $2 AND owner_id = $3",
+    ))
     .bind(&payload.folder_id)
     .bind(&id)
     .bind(&user_id)
@@ -315,17 +342,28 @@ pub async fn move_document(
     .await
     .map_err(crate::http::server_errors::hidden)?;
 
-    if let Some(title) = payload.title.as_deref().map(str::trim).filter(|title| !title.is_empty()) {
-        sqlx::query(sql("UPDATE documents SET title = $1 WHERE id = $2 AND owner_id = $3"))
-            .bind(title)
-            .bind(&id)
-            .bind(&user_id)
-            .execute(&state.db)
-            .await
-            .map_err(crate::http::server_errors::hidden)?;
+    if let Some(title) = payload
+        .title
+        .as_deref()
+        .map(str::trim)
+        .filter(|title| !title.is_empty())
+    {
+        sqlx::query(sql(
+            "UPDATE documents SET title = $1 WHERE id = $2 AND owner_id = $3",
+        ))
+        .bind(title)
+        .bind(&id)
+        .bind(&user_id)
+        .execute(&state.db)
+        .await
+        .map_err(crate::http::server_errors::hidden)?;
     }
 
-    crate::sharing::access::revalidate_resource(&state, crate::sharing::access::Resource::Document(id.clone())).await;
+    crate::sharing::access::revalidate_resource(
+        &state,
+        crate::sharing::access::Resource::Document(id.clone()),
+    )
+    .await;
 
     let row = sqlx::query_as::<_, (String, String, Option<String>, String, Option<String>)>(sql("SELECT id, title, folder_id, updated_at, thumbnail_svg FROM documents WHERE id = $1 AND owner_id = $2 AND deleted_at IS NULL"))
     .bind(&id)
@@ -354,7 +392,14 @@ pub async fn delete_document(
 ) -> Result<StatusCode, (StatusCode, String)> {
     let user_id = writable_space(&state, &headers).await?;
 
-    crate::trash::move_to_trash(&state, crate::trash::TrashKind::Document, &id, &user_id, &user_id).await?;
+    crate::trash::move_to_trash(
+        &state,
+        crate::trash::TrashKind::Document,
+        &id,
+        &user_id,
+        &user_id,
+    )
+    .await?;
     notify_devices(&state, &user_id, DeviceEvent::structure()).await;
 
     Ok(StatusCode::NO_CONTENT)

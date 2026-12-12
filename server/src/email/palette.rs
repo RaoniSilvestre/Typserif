@@ -15,23 +15,39 @@ struct BuiltinTheme {
 const BUILTIN_THEMES: &[BuiltinTheme] = &[
     BuiltinTheme {
         name: DEFAULT_THEME,
-        light: ["#f8f8fa", "#ffffff", "#ececf0", "#e2e2e8", "#18181b", "#5f5f6b", "#4f46e5"],
-        dark: ["#171717", "#121212", "#1f1f1f", "#262626", "#f5f5f5", "#737373", "#818cf8"],
+        light: [
+            "#f8f8fa", "#ffffff", "#ececf0", "#e2e2e8", "#18181b", "#5f5f6b", "#4f46e5",
+        ],
+        dark: [
+            "#171717", "#121212", "#1f1f1f", "#262626", "#f5f5f5", "#737373", "#818cf8",
+        ],
     },
     BuiltinTheme {
         name: "Catppuccin",
-        light: ["#e6e9ef", "#eff1f5", "#dce0e8", "#ccd0da", "#4c4f69", "#6c6f85", "#1e66f5"],
-        dark: ["#1e1e2e", "#181825", "#45475a", "#313244", "#cdd6f4", "#6c7086", "#89b4fa"],
+        light: [
+            "#e6e9ef", "#eff1f5", "#dce0e8", "#ccd0da", "#4c4f69", "#6c6f85", "#1e66f5",
+        ],
+        dark: [
+            "#1e1e2e", "#181825", "#45475a", "#313244", "#cdd6f4", "#6c7086", "#89b4fa",
+        ],
     },
     BuiltinTheme {
         name: "Arch Linux",
-        light: ["#f5f7f9", "#ffffff", "#e8edf1", "#d5dde3", "#1f2328", "#59636e", "#0a6ea8"],
-        dark: ["#0d1117", "#010409", "#161b22", "#21262d", "#c9d1d9", "#6e7681", "#1793d1"],
+        light: [
+            "#f5f7f9", "#ffffff", "#e8edf1", "#d5dde3", "#1f2328", "#59636e", "#0a6ea8",
+        ],
+        dark: [
+            "#0d1117", "#010409", "#161b22", "#21262d", "#c9d1d9", "#6e7681", "#1793d1",
+        ],
     },
     BuiltinTheme {
         name: "Sandstone",
-        light: ["#f4efe6", "#fbf8f3", "#eae3d6", "#dfd0b8", "#222831", "#5c5f66", "#7a6a52"],
-        dark: ["#222831", "#1b2027", "#2c323b", "#393e46", "#dfd0b8", "#948979", "#b09f84"],
+        light: [
+            "#f4efe6", "#fbf8f3", "#eae3d6", "#dfd0b8", "#222831", "#5c5f66", "#7a6a52",
+        ],
+        dark: [
+            "#222831", "#1b2027", "#2c323b", "#393e46", "#dfd0b8", "#948979", "#b09f84",
+        ],
     },
 ];
 
@@ -53,7 +69,10 @@ pub struct EmailPalettes {
 }
 
 fn linear_channel(color: &str, start: usize) -> f64 {
-    let value = color.get(start..start + 2).and_then(|digits| u8::from_str_radix(digits, 16).ok()).unwrap_or(0);
+    let value = color
+        .get(start..start + 2)
+        .and_then(|digits| u8::from_str_radix(digits, 16).ok())
+        .unwrap_or(0);
     let channel = f64::from(value) / 255.0;
     if channel <= 0.04045 {
         channel / 12.92
@@ -63,7 +82,9 @@ fn linear_channel(color: &str, start: usize) -> f64 {
 }
 
 fn button_text(accent: &str) -> &'static str {
-    let luminance = 0.2126 * linear_channel(accent, 1) + 0.7152 * linear_channel(accent, 3) + 0.0722 * linear_channel(accent, 5);
+    let luminance = 0.2126 * linear_channel(accent, 1)
+        + 0.7152 * linear_channel(accent, 3)
+        + 0.0722 * linear_channel(accent, 5);
     if 1.05 / (luminance + 0.05) >= MIN_WHITE_CONTRAST {
         LIGHT_BUTTON_TEXT
     } else {
@@ -113,7 +134,10 @@ impl EmailPalette {
 impl EmailPalettes {
     pub fn builtin(name: &str) -> Option<Self> {
         let theme = BUILTIN_THEMES.iter().find(|theme| theme.name == name)?;
-        Some(Self { light: EmailPalette::from_colors(theme.light), dark: EmailPalette::from_colors(theme.dark) })
+        Some(Self {
+            light: EmailPalette::from_colors(theme.light),
+            dark: EmailPalette::from_colors(theme.dark),
+        })
     }
 
     pub fn with_accent(mut self, accent: &str) -> Self {
@@ -125,7 +149,7 @@ impl EmailPalettes {
 
 #[cfg(test)]
 mod tests {
-    use super::{button_text, EmailPalettes, DEFAULT_THEME};
+    use super::{DEFAULT_THEME, EmailPalettes, button_text};
 
     #[test]
     fn button_text_stays_readable() {

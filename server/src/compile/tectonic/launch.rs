@@ -5,7 +5,9 @@ use std::process::Stdio;
 use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio::process::Command;
 
-use super::sandbox::{Sandbox, SandboxMode, JAILED_BINARY, JAILED_CA_BUNDLE, JAILED_CACHE, JAILED_HOME};
+use super::sandbox::{
+    JAILED_BINARY, JAILED_CA_BUNDLE, JAILED_CACHE, JAILED_HOME, Sandbox, SandboxMode,
+};
 use super::settings::latex_settings;
 
 const MAX_CAPTURED_OUTPUT: usize = 256 * 1024;
@@ -40,7 +42,11 @@ struct ChildSetup {
 }
 
 fn check(result: libc::c_int) -> io::Result<()> {
-    if result == -1 { Err(io::Error::last_os_error()) } else { Ok(()) }
+    if result == -1 {
+        Err(io::Error::last_os_error())
+    } else {
+        Ok(())
+    }
 }
 
 #[cfg(target_env = "gnu")]
@@ -49,7 +55,10 @@ type LimitKind = libc::__rlimit_resource_t;
 type LimitKind = libc::c_int;
 
 fn set_limit(resource: LimitKind, value: u64) -> io::Result<()> {
-    let limit = libc::rlimit { rlim_cur: value as libc::rlim_t, rlim_max: value as libc::rlim_t };
+    let limit = libc::rlimit {
+        rlim_cur: value as libc::rlim_t,
+        rlim_max: value as libc::rlim_t,
+    };
     check(unsafe { libc::setrlimit(resource, &limit) })
 }
 
@@ -138,7 +147,11 @@ fn child_setup(sandbox: &Sandbox, plan: &LaunchPlan) -> io::Result<ChildSetup> {
 }
 
 fn build_command(sandbox: &Sandbox, plan: &LaunchPlan) -> io::Result<Command> {
-    let program = if sandbox.is_jailed() { JAILED_BINARY.into() } else { sandbox.binary.clone() };
+    let program = if sandbox.is_jailed() {
+        JAILED_BINARY.into()
+    } else {
+        sandbox.binary.clone()
+    };
     let mut command = Command::new(program);
     command
         .args(&plan.arguments)
@@ -166,7 +179,9 @@ fn build_command(sandbox: &Sandbox, plan: &LaunchPlan) -> io::Result<Command> {
 }
 
 async fn read_limited<R: AsyncRead + Unpin>(reader: Option<R>) -> Vec<u8> {
-    let Some(mut reader) = reader else { return Vec::new() };
+    let Some(mut reader) = reader else {
+        return Vec::new();
+    };
     let mut kept = Vec::new();
     let mut chunk = [0u8; 8192];
     while let Ok(count) = reader.read(&mut chunk).await {
@@ -192,17 +207,26 @@ pub async fn run_tectonic(sandbox: &Sandbox, plan: &LaunchPlan) -> io::Result<La
     let stderr = child.stderr.take();
 
     let finished = {
-        let waiting = async { tokio::join!(read_limited(stdout), read_limited(stderr), child.wait()) };
+        let waiting =
+            async { tokio::join!(read_limited(stdout), read_limited(stderr), child.wait()) };
         tokio::time::timeout(latex_settings().timeout, waiting).await
     };
     kill_process_group(process_id);
 
     let Ok((stdout, stderr, status)) = finished else {
         let _ = child.kill().await;
-        return Ok(LaunchResult { succeeded: false, timed_out: true, output: String::new() });
+        return Ok(LaunchResult {
+            succeeded: false,
+            timed_out: true,
+            output: String::new(),
+        });
     };
     let mut output = String::from_utf8_lossy(&stdout).into_owned();
     output.push('\n');
     output.push_str(&String::from_utf8_lossy(&stderr));
-    Ok(LaunchResult { succeeded: status?.success(), timed_out: false, output })
+    Ok(LaunchResult {
+        succeeded: status?.success(),
+        timed_out: false,
+        output,
+    })
 }

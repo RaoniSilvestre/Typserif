@@ -1,8 +1,8 @@
 use axum::http::StatusCode;
 
+use crate::AppState;
 use crate::db::sql;
 use crate::packages::models::Package;
-use crate::AppState;
 
 type ApiError = (StatusCode, String);
 
@@ -21,7 +21,11 @@ pub async fn find_by_id(state: &AppState, package_id: &str) -> Result<Option<Pac
     .map_err(internal_error)
 }
 
-pub async fn find_owned(state: &AppState, owner_id: &str, name: &str) -> Result<Option<Package>, ApiError> {
+pub async fn find_owned(
+    state: &AppState,
+    owner_id: &str,
+    name: &str,
+) -> Result<Option<Package>, ApiError> {
     sqlx::query_as::<_, Package>(sql(
         "SELECT id, owner_id, namespace, name, description, visibility, created_at FROM packages WHERE owner_id = $1 AND name = $2",
     ))
@@ -69,13 +73,11 @@ pub async fn list_visible(state: &AppState, account_id: &str) -> Result<Vec<Pack
 }
 
 pub async fn can_view(state: &AppState, package_id: &str, account_id: &str) -> bool {
-    sqlx::query_as::<_, (String,)>(sql(
-        "SELECT p.id FROM packages p WHERE p.id = $1 \
+    sqlx::query_as::<_, (String,)>(sql("SELECT p.id FROM packages p WHERE p.id = $1 \
          AND (p.visibility = 'public' OR p.owner_id = $2 \
          OR EXISTS (SELECT 1 FROM package_members m WHERE m.package_id = p.id AND m.user_id = $3) \
          OR EXISTS (SELECT 1 FROM package_teams t WHERE t.package_id = p.id AND (t.team_id = $4 \
-         OR t.team_id IN (SELECT tm.team_id FROM team_members tm WHERE tm.user_id = $5))))",
-    ))
+         OR t.team_id IN (SELECT tm.team_id FROM team_members tm WHERE tm.user_id = $5))))"))
     .bind(package_id)
     .bind(account_id)
     .bind(account_id)

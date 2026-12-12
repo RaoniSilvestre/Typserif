@@ -1,16 +1,16 @@
-use axum::extract::{Multipart, Query, State};
-use axum::http::{header, StatusCode};
-use axum::response::IntoResponse;
 use axum::Json;
+use axum::extract::{Multipart, Query, State};
+use axum::http::{StatusCode, header};
+use axum::response::IntoResponse;
 use axum_extra::extract::cookie::SignedCookieJar;
 use serde::Deserialize;
 
-use super::{current_branding, ApiError, Branding};
+use super::{ApiError, Branding, current_branding};
+use crate::AppState;
 use crate::accounts::avatars::compress_image;
 use crate::accounts::client_info::ClientInfo;
 use crate::admin::users::require_admin;
 use crate::db::sql;
-use crate::AppState;
 
 const MAX_LOGO_DIMENSION: u32 = 256;
 const LOGO_MIME_TYPE: &str = "image/webp";
@@ -50,13 +50,15 @@ fn server_error(error: impl ToString) -> ApiError {
 }
 
 pub async fn variant_updated_at(state: &AppState, variant: LogoVariant) -> Option<String> {
-    sqlx::query_as::<_, (String,)>(sql("SELECT updated_at FROM site_assets WHERE asset_name = $1"))
-        .bind(variant.asset_name())
-        .fetch_optional(&state.db)
-        .await
-        .ok()
-        .flatten()
-        .map(|(updated_at,)| updated_at)
+    sqlx::query_as::<_, (String,)>(sql(
+        "SELECT updated_at FROM site_assets WHERE asset_name = $1",
+    ))
+    .bind(variant.asset_name())
+    .fetch_optional(&state.db)
+    .await
+    .ok()
+    .flatten()
+    .map(|(updated_at,)| updated_at)
 }
 
 pub async fn logo_updated_at(state: &AppState) -> Option<String> {
@@ -76,12 +78,16 @@ async fn delete_logo(state: &AppState, variant: LogoVariant) -> Result<(), ApiEr
     Ok(())
 }
 
-pub async fn get_logo(State(state): State<AppState>, Query(query): Query<LogoQuery>) -> Result<impl IntoResponse, ApiError> {
-    let logo = sqlx::query_as::<_, (Vec<u8>,)>(sql("SELECT data FROM site_assets WHERE asset_name = $1"))
-        .bind(query.variant.asset_name())
-        .fetch_optional(&state.db)
-        .await
-        .map_err(server_error)?;
+pub async fn get_logo(
+    State(state): State<AppState>,
+    Query(query): Query<LogoQuery>,
+) -> Result<impl IntoResponse, ApiError> {
+    let logo =
+        sqlx::query_as::<_, (Vec<u8>,)>(sql("SELECT data FROM site_assets WHERE asset_name = $1"))
+            .bind(query.variant.asset_name())
+            .fetch_optional(&state.db)
+            .await
+            .map_err(server_error)?;
 
     match logo {
         Some((data,)) => Ok((
@@ -115,23 +121,36 @@ pub async fn upload_logo(
         .map_err(|error| (StatusCode::BAD_REQUEST, error.to_string()))?
         .to_vec();
 
-    let compressed = tokio::task::spawn_blocking(move || compress_image(&source, MAX_LOGO_DIMENSION))
-        .await
-        .map_err(server_error)?
-        .map_err(|error| (StatusCode::BAD_REQUEST, error))?;
+    let compressed =
+        tokio::task::spawn_blocking(move || compress_image(&source, MAX_LOGO_DIMENSION))
+            .await
+            .map_err(server_error)?
+            .map_err(|error| (StatusCode::BAD_REQUEST, error))?;
 
-    let updated_at = chrono::Utc::now().format("%Y-%m-%d %H:%M:%S%.3f").to_string();
+    let updated_at = chrono::Utc::now()
+        .format("%Y-%m-%d %H:%M:%S%.3f")
+        .to_string();
     delete_logo(&state, query.variant).await?;
-    sqlx::query(sql("INSERT INTO site_assets (asset_name, data, updated_at) VALUES ($1, $2, $3)"))
-        .bind(query.variant.asset_name())
-        .bind(&compressed)
-        .bind(&updated_at)
-        .execute(&state.db)
-        .await
-        .map_err(server_error)?;
+    sqlx::query(sql(
+        "INSERT INTO site_assets (asset_name, data, updated_at) VALUES ($1, $2, $3)",
+    ))
+    .bind(query.variant.asset_name())
+    .bind(&compressed)
+    .bind(&updated_at)
+    .execute(&state.db)
+    .await
+    .map_err(server_error)?;
 
     let details = format!("{} uploaded", query.variant.label());
-    crate::admin::audit::record(&state, &admin_id, &client, "settings.branding", "", &details).await;
+    crate::admin::audit::record(
+        &state,
+        &admin_id,
+        &client,
+        "settings.branding",
+        "",
+        &details,
+    )
+    .await;
     Ok(Json(current_branding(&state).await))
 }
 
@@ -144,6 +163,14 @@ pub async fn remove_logo(
     let admin_id = require_admin(&state, &jar).await?;
     delete_logo(&state, query.variant).await?;
     let details = format!("{} removed", query.variant.label());
-    crate::admin::audit::record(&state, &admin_id, &client, "settings.branding", "", &details).await;
+    crate::admin::audit::record(
+        &state,
+        &admin_id,
+        &client,
+        "settings.branding",
+        "",
+        &details,
+    )
+    .await;
     Ok(Json(current_branding(&state).await))
 }

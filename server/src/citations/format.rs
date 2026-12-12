@@ -3,8 +3,8 @@ use std::collections::HashSet;
 use axum::http::StatusCode;
 use serde_json::Value;
 
-use super::csl::{base_key, unique_key, CslItem};
-use super::{bibtex, hayagriva, ApiError};
+use super::csl::{CslItem, base_key, unique_key};
+use super::{ApiError, bibtex, hayagriva};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum BibliographyFormat {
@@ -17,7 +17,10 @@ impl BibliographyFormat {
         match value {
             "bibtex" => Ok(Self::Bibtex),
             "hayagriva" => Ok(Self::Hayagriva),
-            _ => Err((StatusCode::BAD_REQUEST, "Format must be bibtex or hayagriva".to_string())),
+            _ => Err((
+                StatusCode::BAD_REQUEST,
+                "Format must be bibtex or hayagriva".to_string(),
+            )),
         }
     }
 
@@ -28,7 +31,10 @@ impl BibliographyFormat {
         } else if lower.ends_with(".yml") || lower.ends_with(".yaml") {
             Ok(Self::Hayagriva)
         } else {
-            Err((StatusCode::BAD_REQUEST, "Bibliography files must end in .bib, .yml or .yaml".to_string()))
+            Err((
+                StatusCode::BAD_REQUEST,
+                "Bibliography files must end in .bib, .yml or .yaml".to_string(),
+            ))
         }
     }
 
@@ -60,7 +66,11 @@ pub struct RenderedEntry {
     pub text: String,
 }
 
-pub fn render_entry(format: BibliographyFormat, item: &Value, taken: &mut HashSet<String>) -> RenderedEntry {
+pub fn render_entry(
+    format: BibliographyFormat,
+    item: &Value,
+    taken: &mut HashSet<String>,
+) -> RenderedEntry {
     let item = CslItem::new(item);
     let key = unique_key(&base_key(&item), taken);
     let text = format.render(&key, &item);
@@ -68,8 +78,16 @@ pub fn render_entry(format: BibliographyFormat, item: &Value, taken: &mut HashSe
 }
 
 pub fn render_library(format: BibliographyFormat, items: &[Value]) -> (String, usize) {
-    let mut ordered: Vec<(String, &Value)> = items.iter().map(|item| (base_key(&CslItem::new(item)), item)).collect();
-    ordered.sort_by(|first, second| first.0.cmp(&second.0).then_with(|| stable_id(first.1).cmp(&stable_id(second.1))));
+    let mut ordered: Vec<(String, &Value)> = items
+        .iter()
+        .map(|item| (base_key(&CslItem::new(item)), item))
+        .collect();
+    ordered.sort_by(|first, second| {
+        first
+            .0
+            .cmp(&second.0)
+            .then_with(|| stable_id(first.1).cmp(&stable_id(second.1)))
+    });
 
     let mut taken = HashSet::new();
     let entries: Vec<String> = ordered

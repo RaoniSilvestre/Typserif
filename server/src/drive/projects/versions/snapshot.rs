@@ -3,11 +3,11 @@ use std::collections::HashSet;
 use sqlx::AnyConnection;
 use uuid::Uuid;
 
+use crate::AppState;
 use crate::db::sql;
 use crate::drive::projects::decode_text_blob;
-use crate::security::hashing::sha256_hex;
 use crate::realtime::live_documents;
-use crate::AppState;
+use crate::security::hashing::sha256_hex;
 
 pub const BINARY_KIND: &str = "binary";
 
@@ -22,7 +22,13 @@ pub struct SnapshotFile {
 impl SnapshotFile {
     fn new(path: String, kind: String, mime_type: String, content: Vec<u8>) -> Self {
         let content_hash = sha256_hex(&content);
-        Self { path, kind, mime_type, content, content_hash }
+        Self {
+            path,
+            kind,
+            mime_type,
+            content,
+            content_hash,
+        }
     }
 
     pub fn is_binary(&self) -> bool {
@@ -39,7 +45,10 @@ pub struct Snapshot {
 fn fingerprint(entrypoint: &str, files: &[SnapshotFile]) -> String {
     let mut summary = format!("{entrypoint}\n");
     for file in files {
-        summary.push_str(&format!("{}\0{}\0{}\n", file.path, file.kind, file.content_hash));
+        summary.push_str(&format!(
+            "{}\0{}\0{}\n",
+            file.path, file.kind, file.content_hash
+        ));
     }
     sha256_hex(summary.as_bytes())
 }
@@ -62,10 +71,11 @@ async fn current_text(state: &AppState, project_id: &str, file_id: &str, stored:
 }
 
 pub async fn capture(state: &AppState, project_id: &str) -> Result<Snapshot, sqlx::Error> {
-    let (entrypoint,) = sqlx::query_as::<_, (String,)>(sql("SELECT entrypoint FROM projects WHERE id = $1"))
-        .bind(project_id)
-        .fetch_one(&state.db)
-        .await?;
+    let (entrypoint,) =
+        sqlx::query_as::<_, (String,)>(sql("SELECT entrypoint FROM projects WHERE id = $1"))
+            .bind(project_id)
+            .fetch_one(&state.db)
+            .await?;
     let rows = sqlx::query_as::<_, (String, String, String, String, Option<Vec<u8>>)>(sql(
         "SELECT id, path, kind, mime_type, content FROM project_files WHERE project_id = $1",
     ))
@@ -83,16 +93,25 @@ pub async fn capture(state: &AppState, project_id: &str) -> Result<Snapshot, sql
         let content = if kind == BINARY_KIND {
             stored
         } else {
-            current_text(state, project_id, &file_id, &stored).await.into_bytes()
+            current_text(state, project_id, &file_id, &stored)
+                .await
+                .into_bytes()
         };
         files.push(SnapshotFile::new(path, kind, mime_type, content));
     }
     let files = sorted_by_path(files);
     let fingerprint = fingerprint(&entrypoint, &files);
-    Ok(Snapshot { entrypoint, files, fingerprint })
+    Ok(Snapshot {
+        entrypoint,
+        files,
+        fingerprint,
+    })
 }
 
-pub async fn load_version_files(state: &AppState, version_id: &str) -> Result<Vec<SnapshotFile>, sqlx::Error> {
+pub async fn load_version_files(
+    state: &AppState,
+    version_id: &str,
+) -> Result<Vec<SnapshotFile>, sqlx::Error> {
     let rows = sqlx::query_as::<_, (String, String, String, String, Option<Vec<u8>>)>(sql(
         "SELECT f.path, f.kind, f.mime_type, f.blob_id, b.content FROM project_version_files f \
          JOIN project_version_blobs b ON b.id = f.blob_id WHERE f.version_id = $1",
@@ -114,14 +133,21 @@ pub async fn load_version_files(state: &AppState, version_id: &str) -> Result<Ve
     Ok(sorted_by_path(files))
 }
 
-pub async fn store_files(connection: &mut AnyConnection, project_id: &str, version_id: &str, files: &[SnapshotFile]) -> Result<(), sqlx::Error> {
-    let stored_blob_ids: HashSet<String> = sqlx::query_as::<_, (String,)>(sql("SELECT id FROM project_version_blobs WHERE project_id = $1"))
-        .bind(project_id)
-        .fetch_all(&mut *connection)
-        .await?
-        .into_iter()
-        .map(|(id,)| id)
-        .collect();
+pub async fn store_files(
+    connection: &mut AnyConnection,
+    project_id: &str,
+    version_id: &str,
+    files: &[SnapshotFile],
+) -> Result<(), sqlx::Error> {
+    let stored_blob_ids: HashSet<String> = sqlx::query_as::<_, (String,)>(sql(
+        "SELECT id FROM project_version_blobs WHERE project_id = $1",
+    ))
+    .bind(project_id)
+    .fetch_all(&mut *connection)
+    .await?
+    .into_iter()
+    .map(|(id,)| id)
+    .collect();
 
     let mut written_blob_ids = HashSet::new();
     for file in files {

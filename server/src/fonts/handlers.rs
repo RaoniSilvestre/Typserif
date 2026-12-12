@@ -1,16 +1,16 @@
-use axum::extract::{Multipart, Path, Query, State};
-use axum::http::{header, StatusCode};
-use axum::response::IntoResponse;
 use axum::Json;
+use axum::extract::{Multipart, Path, Query, State};
+use axum::http::{StatusCode, header};
+use axum::response::IntoResponse;
 use serde::{Deserialize, Serialize};
 
 use super::intake::{Intake, SkippedFile};
 use super::library::{self, LibraryFamily};
 use super::permissions::{self, LibraryAccess};
-use super::{google, policy, ApiError, FontScope};
+use super::{ApiError, FontScope, google, policy};
+use crate::AppState;
 use crate::accounts::client_info::ClientInfo;
 use crate::accounts::signed_in::SessionOrDevice;
-use crate::AppState;
 
 #[derive(Serialize)]
 pub struct LibraryView {
@@ -34,7 +34,13 @@ pub struct GoogleImport {
     pub family: String,
 }
 
-async fn record_server_change(state: &AppState, access: &LibraryAccess, user_id: &str, client: &ClientInfo, summary: &str) {
+async fn record_server_change(
+    state: &AppState,
+    access: &LibraryAccess,
+    user_id: &str,
+    client: &ClientInfo,
+    summary: &str,
+) {
     if access.scope == FontScope::Server {
         crate::admin::audit::record(state, user_id, client, "settings.fonts", "", summary).await;
     }
@@ -47,7 +53,10 @@ pub async fn get_library(
 ) -> Result<Json<LibraryView>, ApiError> {
     let access = permissions::resolve(&state, &user_id, &library).await?;
     let families = library::families(&state, &access.scope).await?;
-    Ok(Json(LibraryView { can_edit: access.can_edit, families }))
+    Ok(Json(LibraryView {
+        can_edit: access.can_edit,
+        families,
+    }))
 }
 
 pub async fn upload_fonts(
@@ -62,23 +71,50 @@ pub async fn upload_fonts(
     let zip_policy = crate::drive::projects::zip_import::policy::load_policy(&state).await;
 
     let mut intake = Intake::default();
-    while let Some(field) = multipart.next_field().await.map_err(|error| (StatusCode::BAD_REQUEST, error.to_string()))? {
+    while let Some(field) = multipart
+        .next_field()
+        .await
+        .map_err(|error| (StatusCode::BAD_REQUEST, error.to_string()))?
+    {
         let name = field.file_name().unwrap_or("unnamed").to_string();
-        let data = field.bytes().await.map_err(|error| (StatusCode::BAD_REQUEST, error.to_string()))?.to_vec();
+        let data = field
+            .bytes()
+            .await
+            .map_err(|error| (StatusCode::BAD_REQUEST, error.to_string()))?
+            .to_vec();
         crate::integrations::virus_scan::check(&data, &name).await?;
         if name.to_lowercase().ends_with(".zip") && !zip_policy.enabled {
-            return Err((StatusCode::FORBIDDEN, "ZIP uploads are turned off on this server. Upload the font files instead.".to_string()));
+            return Err((
+                StatusCode::FORBIDDEN,
+                "ZIP uploads are turned off on this server. Upload the font files instead."
+                    .to_string(),
+            ));
         }
         intake.add_upload(&name, data, &zip_policy)?;
     }
     if intake.fonts.is_empty() {
-        let message = if intake.skipped.is_empty() { "No font files were found. Upload TTF or OTF files, or a ZIP that contains them." } else { "None of these files can be used as fonts." };
+        let message = if intake.skipped.is_empty() {
+            "No font files were found. Upload TTF or OTF files, or a ZIP that contains them."
+        } else {
+            "None of these files can be used as fonts."
+        };
         return Err((StatusCode::BAD_REQUEST, message.to_string()));
     }
 
-    let families = library::add_fonts(&state, &access.scope, &user_id, "upload", intake.fonts).await?;
-    record_server_change(&state, &access, &user_id, &client, &format!("added fonts {}", families.join(", "))).await;
-    Ok(Json(AddedFonts { families, skipped: intake.skipped }))
+    let families =
+        library::add_fonts(&state, &access.scope, &user_id, "upload", intake.fonts).await?;
+    record_server_change(
+        &state,
+        &access,
+        &user_id,
+        &client,
+        &format!("added fonts {}", families.join(", ")),
+    )
+    .await;
+    Ok(Json(AddedFonts {
+        families,
+        skipped: intake.skipped,
+    }))
 }
 
 pub async fn import_google(
@@ -93,8 +129,18 @@ pub async fn import_google(
     access.require_edit()?;
     let fonts = google::download(&request.family).await?;
     let families = library::add_fonts(&state, &access.scope, &user_id, "google", fonts).await?;
-    record_server_change(&state, &access, &user_id, &client, &format!("added Google font {}", request.family)).await;
-    Ok(Json(AddedFonts { families, skipped: Vec::new() }))
+    record_server_change(
+        &state,
+        &access,
+        &user_id,
+        &client,
+        &format!("added Google font {}", request.family),
+    )
+    .await;
+    Ok(Json(AddedFonts {
+        families,
+        skipped: Vec::new(),
+    }))
 }
 
 pub async fn delete_family(
@@ -133,8 +179,18 @@ pub async fn font_file(
         return Err((StatusCode::NOT_FOUND, "Font not found".to_string()));
     }
     let data = library::file_data(&state, &file_id).await?;
-    let content_type = if file_name.to_lowercase().ends_with(".otf") { "font/otf" } else { "font/ttf" };
-    Ok(([(header::CONTENT_TYPE, content_type), (header::CACHE_CONTROL, "private, max-age=3600")], data))
+    let content_type = if file_name.to_lowercase().ends_with(".otf") {
+        "font/otf"
+    } else {
+        "font/ttf"
+    };
+    Ok((
+        [
+            (header::CONTENT_TYPE, content_type),
+            (header::CACHE_CONTROL, "private, max-age=3600"),
+        ],
+        data,
+    ))
 }
 
 pub async fn search_google(

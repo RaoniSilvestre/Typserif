@@ -6,7 +6,7 @@ use axum::Json;
 use serde::{Deserialize, Serialize};
 use tokio::sync::RwLock;
 
-use super::{http_agent, unreachable_registry, ApiError, REGISTRY_URL};
+use super::{ApiError, REGISTRY_URL, http_agent, unreachable_registry};
 use crate::accounts::signed_in::SignedInUser;
 
 pub const UNIVERSE_NAMESPACE: &str = "preview";
@@ -70,8 +70,14 @@ struct CachedIndex {
 static INDEX: RwLock<Option<CachedIndex>> = RwLock::const_new(None);
 
 pub(super) fn version_parts(version: &str) -> (u64, u64, u64) {
-    let mut parts = version.split('.').map(|part| part.parse::<u64>().unwrap_or(0));
-    (parts.next().unwrap_or(0), parts.next().unwrap_or(0), parts.next().unwrap_or(0))
+    let mut parts = version
+        .split('.')
+        .map(|part| part.parse::<u64>().unwrap_or(0));
+    (
+        parts.next().unwrap_or(0),
+        parts.next().unwrap_or(0),
+        parts.next().unwrap_or(0),
+    )
 }
 
 pub(super) fn author_name(author: &str) -> String {
@@ -101,7 +107,12 @@ fn latest_templates(entries: Vec<IndexEntry>) -> Vec<Template> {
                 name: entry.name,
                 version: entry.version,
                 description: entry.description.unwrap_or_default(),
-                authors: entry.authors.iter().map(|author| author_name(author)).filter(|name| !name.is_empty()).collect(),
+                authors: entry
+                    .authors
+                    .iter()
+                    .map(|author| author_name(author))
+                    .filter(|name| !name.is_empty())
+                    .collect(),
                 categories: entry.categories,
                 disciplines: entry.disciplines,
                 keywords: entry.keywords,
@@ -140,7 +151,9 @@ async fn download_index() -> Option<Vec<Template>> {
 }
 
 fn is_fresh(cached: &Option<CachedIndex>) -> bool {
-    cached.as_ref().is_some_and(|index| index.fetched_at.elapsed() < REFRESH_AFTER)
+    cached
+        .as_ref()
+        .is_some_and(|index| index.fetched_at.elapsed() < REFRESH_AFTER)
 }
 
 pub async fn templates() -> Result<Arc<Vec<Template>>, ApiError> {
@@ -157,16 +170,24 @@ pub async fn templates() -> Result<Arc<Vec<Template>>, ApiError> {
     if !is_fresh(&cached) {
         match download_index().await {
             Some(templates) => {
-                *cached = Some(CachedIndex { templates: Arc::new(templates), fetched_at: Instant::now() });
+                *cached = Some(CachedIndex {
+                    templates: Arc::new(templates),
+                    fetched_at: Instant::now(),
+                });
             }
             None => {
                 if let Some(index) = cached.as_mut() {
-                    index.fetched_at = Instant::now().checked_sub(REFRESH_AFTER - RETRY_AFTER).unwrap_or_else(Instant::now);
+                    index.fetched_at = Instant::now()
+                        .checked_sub(REFRESH_AFTER - RETRY_AFTER)
+                        .unwrap_or_else(Instant::now);
                 }
             }
         }
     }
-    cached.as_ref().map(|index| index.templates.clone()).ok_or_else(unreachable_registry)
+    cached
+        .as_ref()
+        .map(|index| index.templates.clone())
+        .ok_or_else(unreachable_registry)
 }
 
 pub async fn find(name: &str, version: &str) -> Result<Template, ApiError> {
@@ -175,7 +196,10 @@ pub async fn find(name: &str, version: &str) -> Result<Template, ApiError> {
         .iter()
         .find(|template| template.name == name && template.version == version)
         .cloned()
-        .ok_or((axum::http::StatusCode::NOT_FOUND, "Template not found".to_string()))
+        .ok_or((
+            axum::http::StatusCode::NOT_FOUND,
+            "Template not found".to_string(),
+        ))
 }
 
 pub async fn list_templates(_: SignedInUser) -> Result<Json<Vec<Template>>, ApiError> {

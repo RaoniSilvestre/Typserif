@@ -2,7 +2,9 @@ use std::collections::HashSet;
 
 use serde_json::Value;
 
-const SKIPPED_TITLE_WORDS: &[&str] = &["a", "an", "the", "on", "of", "in", "for", "and", "to", "with", "towards", "toward"];
+const SKIPPED_TITLE_WORDS: &[&str] = &[
+    "a", "an", "the", "on", "of", "in", "for", "and", "to", "with", "towards", "toward",
+];
 
 pub struct Person {
     pub family: String,
@@ -50,12 +52,22 @@ impl<'a> CslItem<'a> {
         list.iter()
             .filter_map(|person| {
                 let family = person.get("family").and_then(Value::as_str).map(clean_text);
-                let given = person.get("given").and_then(Value::as_str).map(clean_text).filter(|given| !given.is_empty());
+                let given = person
+                    .get("given")
+                    .and_then(Value::as_str)
+                    .map(clean_text)
+                    .filter(|given| !given.is_empty());
                 match family.filter(|family| !family.is_empty()) {
                     Some(family) => Some(Person { family, given }),
                     None => {
-                        let literal = person.get("literal").and_then(Value::as_str).map(clean_text)?;
-                        (!literal.is_empty()).then_some(Person { family: literal, given: None })
+                        let literal = person
+                            .get("literal")
+                            .and_then(Value::as_str)
+                            .map(clean_text)?;
+                        (!literal.is_empty()).then_some(Person {
+                            family: literal,
+                            given: None,
+                        })
                     }
                 }
             })
@@ -74,7 +86,10 @@ impl<'a> CslItem<'a> {
                 .map(|inner| {
                     inner
                         .iter()
-                        .filter_map(|part| part.as_i64().or_else(|| part.as_str().and_then(|text| text.trim().parse().ok())))
+                        .filter_map(|part| {
+                            part.as_i64()
+                                .or_else(|| part.as_str().and_then(|text| text.trim().parse().ok()))
+                        })
                         .collect()
                 })
                 .unwrap_or_default();
@@ -90,7 +105,9 @@ impl<'a> CslItem<'a> {
     }
 
     pub fn citation_key(&self) -> Option<String> {
-        self.text("citation-key").or_else(|| self.text("citationKey")).filter(|key| is_valid_key(key))
+        self.text("citation-key")
+            .or_else(|| self.text("citationKey"))
+            .filter(|key| is_valid_key(key))
     }
 
     pub fn arxiv_id(&self) -> Option<String> {
@@ -105,7 +122,10 @@ impl<'a> CslItem<'a> {
 
 fn clean_text(text: &str) -> String {
     let without_tags = strip_markup(text);
-    without_tags.split_whitespace().collect::<Vec<_>>().join(" ")
+    without_tags
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 fn strip_markup(text: &str) -> String {
@@ -119,7 +139,11 @@ fn strip_markup(text: &str) -> String {
             _ => {}
         }
     }
-    result.replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"")
+    result
+        .replace("&amp;", "&")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
 }
 
 fn fold_character(character: char) -> Option<&'static str> {
@@ -159,7 +183,11 @@ fn key_part(text: &str) -> String {
 }
 
 pub fn is_valid_key(key: &str) -> bool {
-    !key.is_empty() && key.len() <= 100 && key.chars().all(|character| character.is_ascii_alphanumeric() || "-_:.".contains(character))
+    !key.is_empty()
+        && key.len() <= 100
+        && key
+            .chars()
+            .all(|character| character.is_ascii_alphanumeric() || "-_:.".contains(character))
 }
 
 pub fn base_key(item: &CslItem) -> String {
@@ -182,7 +210,11 @@ pub fn base_key(item: &CslItem) -> String {
         .find(|word| !word.is_empty() && !SKIPPED_TITLE_WORDS.contains(&word.as_str()))
         .unwrap_or_default();
     let key = format!("{author}{year}{title_word}");
-    if key.is_empty() { "ref".to_string() } else { key }
+    if key.is_empty() {
+        "ref".to_string()
+    } else {
+        key
+    }
 }
 
 pub fn unique_key(base: &str, taken: &mut HashSet<String>) -> String {

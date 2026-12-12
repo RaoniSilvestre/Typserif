@@ -20,7 +20,10 @@ pub fn parse_language(requested: Option<&str>) -> Result<&'static str, (StatusCo
         TYPST_LANGUAGE => Ok(TYPST_LANGUAGE),
         LATEX_LANGUAGE => crate::compile::latex::policy::check_enabled().map(|_| LATEX_LANGUAGE),
         DRAWING_LANGUAGE => Ok(DRAWING_LANGUAGE),
-        other => Err((StatusCode::BAD_REQUEST, format!("Unsupported document language '{other}'"))),
+        other => Err((
+            StatusCode::BAD_REQUEST,
+            format!("Unsupported document language '{other}'"),
+        )),
     }
 }
 
@@ -28,7 +31,11 @@ pub const LATEX_PROJECT_ENTRYPOINT: &str = "main.tex";
 pub const TYPST_PROJECT_ENTRYPOINT: &str = "main.typ";
 
 pub fn project_entrypoint(language: &str) -> &'static str {
-    if language == LATEX_LANGUAGE { LATEX_PROJECT_ENTRYPOINT } else { TYPST_PROJECT_ENTRYPOINT }
+    if language == LATEX_LANGUAGE {
+        LATEX_PROJECT_ENTRYPOINT
+    } else {
+        TYPST_PROJECT_ENTRYPOINT
+    }
 }
 
 pub fn starter_text(language: &str) -> &'static str {
@@ -59,7 +66,11 @@ pub fn file_extension(language: Option<&str>) -> &'static str {
     }
 }
 
-pub fn document_input(document: &Document, text: String, files: HashMap<String, Vec<u8>>) -> ProjectInput {
+pub fn document_input(
+    document: &Document,
+    text: String,
+    files: HashMap<String, Vec<u8>>,
+) -> ProjectInput {
     if is_latex(document) {
         ProjectInput::single_named("main.tex", text, files)
     } else {

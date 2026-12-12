@@ -15,11 +15,13 @@ pub fn clean_project_path(path: &str) -> Result<String, (StatusCode, String)> {
         return Err(invalid("File path is too long"));
     }
     if path.starts_with('/') || path.contains('\\') || path.chars().any(char::is_control) {
-        return Err(invalid("File path must be relative and use forward slashes"));
+        return Err(invalid(
+            "File path must be relative and use forward slashes",
+        ));
     }
-    let has_bad_segment = path
-        .split('/')
-        .any(|segment| segment.is_empty() || segment == "." || segment == ".." || segment.trim() != segment);
+    let has_bad_segment = path.split('/').any(|segment| {
+        segment.is_empty() || segment == "." || segment == ".." || segment.trim() != segment
+    });
     if has_bad_segment {
         return Err(invalid("File path cannot contain empty, '.' or '..' parts"));
     }

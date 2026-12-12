@@ -1,4 +1,6 @@
-use super::{Column, CopyRule, Table, plain, created_at, flag, optional_reference, required_reference};
+use super::{
+    Column, CopyRule, Table, created_at, flag, optional_reference, plain, required_reference,
+};
 
 pub const TABLES: &[Table] = &[
     Table {
@@ -10,14 +12,22 @@ pub const TABLES: &[Table] = &[
             plain("password_hash", "TEXT NOT NULL"),
             flag("is_admin"),
             flag("email_verified"),
-            Column { name: "account_kind", definition: "TEXT NOT NULL DEFAULT 'user'", copy: CopyRule::DefaultWhenNull("'user'") },
+            Column {
+                name: "account_kind",
+                definition: "TEXT NOT NULL DEFAULT 'user'",
+                copy: CopyRule::DefaultWhenNull("'user'"),
+            },
             created_at("created_at"),
             flag("password_change_required"),
             plain("temporary_password_expires_at", "TEXT"),
             plain("two_factor_method", "TEXT"),
             plain("totp_secret", "TEXT"),
             plain("totp_setup_secret", "TEXT"),
-            Column { name: "totp_last_step", definition: "{integer} NOT NULL DEFAULT 0", copy: CopyRule::DefaultWhenNull("0") },
+            Column {
+                name: "totp_last_step",
+                definition: "{integer} NOT NULL DEFAULT 0",
+                copy: CopyRule::DefaultWhenNull("0"),
+            },
         ],
         constraints: &[],
     },
@@ -41,7 +51,11 @@ pub const TABLES: &[Table] = &[
     Table {
         name: "user_api_limits",
         columns: &[
-            Column { name: "user_id", definition: "TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE", copy: CopyRule::RequiredReference("users") },
+            Column {
+                name: "user_id",
+                definition: "TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE",
+                copy: CopyRule::RequiredReference("users"),
+            },
             plain("api_enabled", "{integer}"),
             plain("rate_limit", "{integer}"),
             plain("max_keys", "{integer}"),
@@ -53,7 +67,11 @@ pub const TABLES: &[Table] = &[
     Table {
         name: "user_storage_quotas",
         columns: &[
-            Column { name: "user_id", definition: "TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE", copy: CopyRule::RequiredReference("users") },
+            Column {
+                name: "user_id",
+                definition: "TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE",
+                copy: CopyRule::RequiredReference("users"),
+            },
             plain("quota_bytes", "{integer} NOT NULL"),
             created_at("updated_at"),
         ],
@@ -62,7 +80,11 @@ pub const TABLES: &[Table] = &[
     Table {
         name: "user_avatars",
         columns: &[
-            Column { name: "user_id", definition: "TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE", copy: CopyRule::RequiredReference("users") },
+            Column {
+                name: "user_id",
+                definition: "TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE",
+                copy: CopyRule::RequiredReference("users"),
+            },
             plain("data", "{blob} NOT NULL"),
             created_at("updated_at"),
         ],
@@ -72,7 +94,11 @@ pub const TABLES: &[Table] = &[
         name: "device_tokens",
         columns: &[
             plain("id", "TEXT PRIMARY KEY"),
-            required_reference("user_id", "users", "TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE"),
+            required_reference(
+                "user_id",
+                "users",
+                "TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE",
+            ),
             plain("name", "TEXT NOT NULL"),
             plain("token_hash", "TEXT NOT NULL UNIQUE"),
             created_at("created_at"),
@@ -84,7 +110,11 @@ pub const TABLES: &[Table] = &[
         name: "desktop_link_codes",
         columns: &[
             plain("id", "TEXT PRIMARY KEY"),
-            required_reference("user_id", "users", "TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE"),
+            required_reference(
+                "user_id",
+                "users",
+                "TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE",
+            ),
             plain("code_hash", "TEXT NOT NULL UNIQUE"),
             created_at("created_at"),
             plain("expires_at", "TEXT NOT NULL"),
@@ -95,7 +125,11 @@ pub const TABLES: &[Table] = &[
         name: "two_factor_backup_codes",
         columns: &[
             plain("id", "TEXT PRIMARY KEY"),
-            required_reference("user_id", "users", "TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE"),
+            required_reference(
+                "user_id",
+                "users",
+                "TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE",
+            ),
             plain("code_hash", "TEXT NOT NULL UNIQUE"),
             created_at("created_at"),
         ],
@@ -105,7 +139,11 @@ pub const TABLES: &[Table] = &[
         name: "pending_sign_ins",
         columns: &[
             plain("id", "TEXT PRIMARY KEY"),
-            required_reference("user_id", "users", "TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE"),
+            required_reference(
+                "user_id",
+                "users",
+                "TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE",
+            ),
             plain("token_hash", "TEXT NOT NULL UNIQUE"),
             flag("change_password"),
             plain("second_factor", "TEXT"),
@@ -118,7 +156,11 @@ pub const TABLES: &[Table] = &[
         name: "user_sessions",
         columns: &[
             plain("id", "TEXT PRIMARY KEY"),
-            required_reference("user_id", "users", "TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE"),
+            required_reference(
+                "user_id",
+                "users",
+                "TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE",
+            ),
             plain("token_hash", "TEXT NOT NULL UNIQUE"),
             plain("user_agent", "TEXT"),
             plain("ip_address", "TEXT"),
@@ -132,7 +174,11 @@ pub const TABLES: &[Table] = &[
         name: "email_tokens",
         columns: &[
             plain("id", "TEXT PRIMARY KEY"),
-            required_reference("user_id", "users", "TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE"),
+            required_reference(
+                "user_id",
+                "users",
+                "TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE",
+            ),
             plain("token_hash", "TEXT NOT NULL UNIQUE"),
             plain("purpose", "TEXT NOT NULL"),
             plain("email", "TEXT NOT NULL"),
@@ -145,7 +191,11 @@ pub const TABLES: &[Table] = &[
         name: "user_identities",
         columns: &[
             plain("id", "TEXT PRIMARY KEY"),
-            required_reference("user_id", "users", "TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE"),
+            required_reference(
+                "user_id",
+                "users",
+                "TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE",
+            ),
             plain("provider", "TEXT NOT NULL"),
             plain("subject", "TEXT NOT NULL"),
             plain("email", "TEXT"),
@@ -157,7 +207,11 @@ pub const TABLES: &[Table] = &[
         name: "audit_log",
         columns: &[
             plain("id", "TEXT PRIMARY KEY"),
-            optional_reference("actor_id", "users", "TEXT REFERENCES users(id) ON DELETE SET NULL"),
+            optional_reference(
+                "actor_id",
+                "users",
+                "TEXT REFERENCES users(id) ON DELETE SET NULL",
+            ),
             plain("actor_name", "TEXT NOT NULL"),
             plain("action", "TEXT NOT NULL"),
             plain("target", "TEXT"),
@@ -170,13 +224,21 @@ pub const TABLES: &[Table] = &[
     Table {
         name: "teams",
         columns: &[
-            Column { name: "id", definition: "TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE", copy: CopyRule::RequiredReference("users") },
+            Column {
+                name: "id",
+                definition: "TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE",
+                copy: CopyRule::RequiredReference("users"),
+            },
             plain("name", "TEXT NOT NULL"),
             plain("description", "TEXT"),
             plain("icon", "TEXT"),
             plain("color", "TEXT"),
             plain("default_role", "TEXT"),
-            optional_reference("created_by", "users", "TEXT REFERENCES users(id) ON DELETE SET NULL"),
+            optional_reference(
+                "created_by",
+                "users",
+                "TEXT REFERENCES users(id) ON DELETE SET NULL",
+            ),
             created_at("created_at"),
         ],
         constraints: &[],
@@ -184,8 +246,16 @@ pub const TABLES: &[Table] = &[
     Table {
         name: "team_members",
         columns: &[
-            required_reference("team_id", "teams", "TEXT NOT NULL REFERENCES teams(id) ON DELETE CASCADE"),
-            required_reference("user_id", "users", "TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE"),
+            required_reference(
+                "team_id",
+                "teams",
+                "TEXT NOT NULL REFERENCES teams(id) ON DELETE CASCADE",
+            ),
+            required_reference(
+                "user_id",
+                "users",
+                "TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE",
+            ),
             plain("role", "TEXT NOT NULL"),
             created_at("created_at"),
         ],

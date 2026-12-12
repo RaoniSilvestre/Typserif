@@ -3,16 +3,26 @@ use std::collections::HashSet;
 use sqlx::{AnyConnection, AnyPool, AssertSqlSafe, Connection};
 
 use super::dialect::Dialect;
-use super::schema::{tables, Column, CopyRule, Table, BACKFILLS, INDEXES, LEGACY_RENAMES, RETIRED_TABLES, TABLE_RENAMES};
+use super::schema::{
+    BACKFILLS, Column, CopyRule, INDEXES, LEGACY_RENAMES, RETIRED_TABLES, TABLE_RENAMES, Table,
+    tables,
+};
 
 pub const CURRENT_VERSION: i64 = 37;
 const REBUILD_SUFFIX: &str = "__rebuild";
 
 async fn run(connection: &mut AnyConnection, sql: String) -> Result<(), sqlx::Error> {
-    sqlx::query(AssertSqlSafe(sql)).execute(&mut *connection).await.map(|_| ())
+    sqlx::query(AssertSqlSafe(sql))
+        .execute(&mut *connection)
+        .await
+        .map(|_| ())
 }
 
-async fn table_exists(connection: &mut AnyConnection, dialect: Dialect, table: &str) -> Result<bool, sqlx::Error> {
+async fn table_exists(
+    connection: &mut AnyConnection,
+    dialect: Dialect,
+    table: &str,
+) -> Result<bool, sqlx::Error> {
     let (count,): (i64,) = sqlx::query_as(dialect.table_exists_query())
         .bind(table)
         .fetch_one(&mut *connection)
@@ -20,7 +30,11 @@ async fn table_exists(connection: &mut AnyConnection, dialect: Dialect, table: &
     Ok(count > 0)
 }
 
-async fn column_names(connection: &mut AnyConnection, dialect: Dialect, table: &str) -> Result<HashSet<String>, sqlx::Error> {
+async fn column_names(
+    connection: &mut AnyConnection,
+    dialect: Dialect,
+    table: &str,
+) -> Result<HashSet<String>, sqlx::Error> {
     let rows: Vec<(String,)> = sqlx::query_as(dialect.column_names_query())
         .bind(table)
         .fetch_all(&mut *connection)
@@ -29,7 +43,11 @@ async fn column_names(connection: &mut AnyConnection, dialect: Dialect, table: &
 }
 
 async fn stored_version(connection: &mut AnyConnection) -> Result<Option<i64>, sqlx::Error> {
-    run(connection, "CREATE TABLE IF NOT EXISTS schema_version (version BIGINT NOT NULL)".to_string()).await?;
+    run(
+        connection,
+        "CREATE TABLE IF NOT EXISTS schema_version (version BIGINT NOT NULL)".to_string(),
+    )
+    .await?;
     let (version,): (Option<i64>,) = sqlx::query_as("SELECT MAX(version) FROM schema_version")
         .fetch_one(&mut *connection)
         .await?;
@@ -40,12 +58,20 @@ fn mentions_column(column_list: &str, column: &str) -> bool {
     let Some(open) = column_list.find('(') else {
         return false;
     };
-    let close = column_list[open..].find(')').map(|offset| open + offset).unwrap_or(column_list.len());
-    column_list[open + 1..close].split(',').any(|name| name.trim() == column)
+    let close = column_list[open..]
+        .find(')')
+        .map(|offset| open + offset)
+        .unwrap_or(column_list.len());
+    column_list[open + 1..close]
+        .split(',')
+        .any(|name| name.trim() == column)
 }
 
 fn is_key_column(table: &Table, column: &str) -> bool {
-    let in_constraint = table.constraints.iter().any(|constraint| mentions_column(constraint, column));
+    let in_constraint = table
+        .constraints
+        .iter()
+        .any(|constraint| mentions_column(constraint, column));
     let in_index = INDEXES
         .iter()
         .filter(|index| index.contains(&format!(" ON {} ", table.name)))
@@ -58,15 +84,28 @@ fn split_reference(dialect: Dialect, definition: String) -> (String, Option<Stri
         return (definition, None);
     }
     match definition.find(" REFERENCES ") {
-        Some(position) => (definition[..position].to_string(), Some(definition[position + 1..].to_string())),
+        Some(position) => (
+            definition[..position].to_string(),
+            Some(definition[position + 1..].to_string()),
+        ),
         None => (definition, None),
     }
 }
 
-fn column_sql(dialect: Dialect, table: &Table, column: &Column, created_name: &str) -> (String, Option<String>) {
-    let rendered = dialect.render_column(column.definition, created_name, is_key_column(table, column.name));
+fn column_sql(
+    dialect: Dialect,
+    table: &Table,
+    column: &Column,
+    created_name: &str,
+) -> (String, Option<String>) {
+    let rendered = dialect.render_column(
+        column.definition,
+        created_name,
+        is_key_column(table, column.name),
+    );
     let (definition, reference) = split_reference(dialect, rendered);
-    let foreign_key = reference.map(|reference| format!("FOREIGN KEY ({}) {reference}", column.name));
+    let foreign_key =
+        reference.map(|reference| format!("FOREIGN KEY ({}) {reference}", column.name));
     (format!("{} {definition}", column.name), foreign_key)
 }
 
@@ -78,7 +117,12 @@ fn create_table_sql(dialect: Dialect, table: &Table, created_name: &str) -> Stri
         parts.push(definition);
         foreign_keys.extend(foreign_key);
     }
-    parts.extend(table.constraints.iter().map(|constraint| constraint.to_string()));
+    parts.extend(
+        table
+            .constraints
+            .iter()
+            .map(|constraint| constraint.to_string()),
+    );
     parts.extend(foreign_keys);
     format!(
         "CREATE TABLE IF NOT EXISTS {created_name} (\n    {}\n){}",
@@ -87,19 +131,35 @@ fn create_table_sql(dialect: Dialect, table: &Table, created_name: &str) -> Stri
     )
 }
 
-async fn rename_tables(connection: &mut AnyConnection, dialect: Dialect) -> Result<(), sqlx::Error> {
+async fn rename_tables(
+    connection: &mut AnyConnection,
+    dialect: Dialect,
+) -> Result<(), sqlx::Error> {
     for (old_name, new_name) in TABLE_RENAMES {
-        if table_exists(connection, dialect, old_name).await? && !table_exists(connection, dialect, new_name).await? {
-            run(connection, format!("ALTER TABLE {old_name} RENAME TO {new_name}")).await?;
+        if table_exists(connection, dialect, old_name).await?
+            && !table_exists(connection, dialect, new_name).await?
+        {
+            run(
+                connection,
+                format!("ALTER TABLE {old_name} RENAME TO {new_name}"),
+            )
+            .await?;
         }
     }
     Ok(())
 }
 
-async fn add_missing_columns(connection: &mut AnyConnection, dialect: Dialect) -> Result<(), sqlx::Error> {
+async fn add_missing_columns(
+    connection: &mut AnyConnection,
+    dialect: Dialect,
+) -> Result<(), sqlx::Error> {
     for table in tables() {
         let existing_columns = column_names(connection, dialect, table.name).await?;
-        for column in table.columns.iter().filter(|column| !existing_columns.contains(column.name)) {
+        for column in table
+            .columns
+            .iter()
+            .filter(|column| !existing_columns.contains(column.name))
+        {
             let (definition, foreign_key) = column_sql(dialect, table, column, table.name);
             let mut statement = format!("ALTER TABLE {} ADD COLUMN {definition}", table.name);
             if let Some(foreign_key) = foreign_key {
@@ -111,8 +171,14 @@ async fn add_missing_columns(connection: &mut AnyConnection, dialect: Dialect) -
     Ok(())
 }
 
-async fn run_backfills(connection: &mut AnyConnection, upgraded_from: i64) -> Result<(), sqlx::Error> {
-    for backfill in BACKFILLS.iter().filter(|backfill| backfill.since_version > upgraded_from) {
+async fn run_backfills(
+    connection: &mut AnyConnection,
+    upgraded_from: i64,
+) -> Result<(), sqlx::Error> {
+    for backfill in BACKFILLS
+        .iter()
+        .filter(|backfill| backfill.since_version > upgraded_from)
+    {
         run(connection, backfill.statement.to_string()).await?;
     }
     Ok(())
@@ -122,7 +188,9 @@ fn copy_expression(dialect: Dialect, column: &Column) -> String {
     let name = column.name;
     match column.copy {
         CopyRule::Plain | CopyRule::RequiredReference(_) => name.to_string(),
-        CopyRule::DefaultWhenNull(fallback) => format!("COALESCE({name}, {})", dialect.render(fallback, "")),
+        CopyRule::DefaultWhenNull(fallback) => {
+            format!("COALESCE({name}, {})", dialect.render(fallback, ""))
+        }
         CopyRule::Boolean => format!("CASE WHEN {name} THEN 1 ELSE 0 END"),
         CopyRule::OptionalReference(parent) => {
             format!("CASE WHEN {name} IN (SELECT id FROM {parent}) THEN {name} ELSE NULL END")
@@ -130,7 +198,11 @@ fn copy_expression(dialect: Dialect, column: &Column) -> String {
     }
 }
 
-fn copy_rows_sql(dialect: Dialect, table: &Table, existing_columns: &HashSet<String>) -> Option<String> {
+fn copy_rows_sql(
+    dialect: Dialect,
+    table: &Table,
+    existing_columns: &HashSet<String>,
+) -> Option<String> {
     let copied: Vec<&Column> = table
         .columns
         .iter()
@@ -141,11 +213,16 @@ fn copy_rows_sql(dialect: Dialect, table: &Table, existing_columns: &HashSet<Str
     }
 
     let target_columns: Vec<&str> = copied.iter().map(|column| column.name).collect();
-    let source_expressions: Vec<String> = copied.iter().map(|column| copy_expression(dialect, column)).collect();
+    let source_expressions: Vec<String> = copied
+        .iter()
+        .map(|column| copy_expression(dialect, column))
+        .collect();
     let required_filters: Vec<String> = copied
         .iter()
         .filter_map(|column| match column.copy {
-            CopyRule::RequiredReference(parent) => Some(format!("{} IN (SELECT id FROM {parent})", column.name)),
+            CopyRule::RequiredReference(parent) => {
+                Some(format!("{} IN (SELECT id FROM {parent})", column.name))
+            }
             _ => None,
         })
         .collect();
@@ -165,14 +242,21 @@ fn copy_rows_sql(dialect: Dialect, table: &Table, existing_columns: &HashSet<Str
     ))
 }
 
-async fn create_fresh_schema(connection: &mut AnyConnection, dialect: Dialect) -> Result<(), sqlx::Error> {
+async fn create_fresh_schema(
+    connection: &mut AnyConnection,
+    dialect: Dialect,
+) -> Result<(), sqlx::Error> {
     for table in tables() {
         run(connection, create_table_sql(dialect, table, table.name)).await?;
     }
     Ok(())
 }
 
-async fn rebuild_table(connection: &mut AnyConnection, dialect: Dialect, table: &Table) -> Result<(), sqlx::Error> {
+async fn rebuild_table(
+    connection: &mut AnyConnection,
+    dialect: Dialect,
+    table: &Table,
+) -> Result<(), sqlx::Error> {
     if !table_exists(connection, dialect, table.name).await? {
         return run(connection, create_table_sql(dialect, table, table.name)).await;
     }
@@ -187,13 +271,24 @@ async fn rebuild_table(connection: &mut AnyConnection, dialect: Dialect, table: 
     }
 
     run(connection, dialect.drop_table(table.name)).await?;
-    run(connection, format!("ALTER TABLE {rebuild_name} RENAME TO {}", table.name)).await
+    run(
+        connection,
+        format!("ALTER TABLE {rebuild_name} RENAME TO {}", table.name),
+    )
+    .await
 }
 
-async fn upgrade_legacy_schema(connection: &mut AnyConnection, dialect: Dialect) -> Result<(), sqlx::Error> {
+async fn upgrade_legacy_schema(
+    connection: &mut AnyConnection,
+    dialect: Dialect,
+) -> Result<(), sqlx::Error> {
     for statement in LEGACY_RENAMES {
         let mut savepoint = connection.begin().await?;
-        if sqlx::query(*statement).execute(&mut *savepoint).await.is_ok() {
+        if sqlx::query(*statement)
+            .execute(&mut *savepoint)
+            .await
+            .is_ok()
+        {
             savepoint.commit().await?;
         } else {
             savepoint.rollback().await?;
@@ -211,7 +306,10 @@ async fn upgrade_legacy_schema(connection: &mut AnyConnection, dialect: Dialect)
     Ok(())
 }
 
-async fn apply_migrations(connection: &mut AnyConnection, dialect: Dialect) -> Result<(), sqlx::Error> {
+async fn apply_migrations(
+    connection: &mut AnyConnection,
+    dialect: Dialect,
+) -> Result<(), sqlx::Error> {
     let version = stored_version(connection).await?;
     if version.is_some_and(|version| version >= CURRENT_VERSION) {
         return Ok(());
@@ -236,15 +334,21 @@ async fn apply_migrations(connection: &mut AnyConnection, dialect: Dialect) -> R
     }
 
     run(&mut transaction, "DELETE FROM schema_version".to_string()).await?;
-    sqlx::query(super::sql("INSERT INTO schema_version (version) VALUES ($1)"))
-        .bind(CURRENT_VERSION)
-        .execute(&mut *transaction)
-        .await?;
+    sqlx::query(super::sql(
+        "INSERT INTO schema_version (version) VALUES ($1)",
+    ))
+    .bind(CURRENT_VERSION)
+    .execute(&mut *transaction)
+    .await?;
 
     transaction.commit().await
 }
 
-async fn create_index(connection: &mut AnyConnection, dialect: Dialect, statement: &str) -> Result<(), sqlx::Error> {
+async fn create_index(
+    connection: &mut AnyConnection,
+    dialect: Dialect,
+    statement: &str,
+) -> Result<(), sqlx::Error> {
     let Some(exists_query) = dialect.index_exists_query() else {
         return run(connection, statement.to_string()).await;
     };

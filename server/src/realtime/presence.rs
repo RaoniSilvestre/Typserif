@@ -1,8 +1,8 @@
 use std::sync::Mutex;
 
 use serde_json::Value;
-use yrs::sync::protocol::{Message, MessageReader};
 use yrs::sync::AwarenessUpdate;
+use yrs::sync::protocol::{Message, MessageReader};
 use yrs::updates::decoder::DecoderV1;
 
 const MAX_PRESENCE_FRAME_BYTES: usize = 64 * 1024;
@@ -16,7 +16,11 @@ pub struct PresenceGuard {
 
 impl PresenceGuard {
     pub fn new(user_id: Option<String>, username: Option<String>) -> Self {
-        Self { user_id, username: username.unwrap_or_else(|| ANONYMOUS_NAME.to_string()), client_id: Mutex::new(None) }
+        Self {
+            user_id,
+            username: username.unwrap_or_else(|| ANONYMOUS_NAME.to_string()),
+            client_id: Mutex::new(None),
+        }
     }
 
     pub fn allows(&self, bytes: &[u8]) -> bool {
@@ -36,7 +40,9 @@ impl PresenceGuard {
     }
 
     fn allows_update(&self, update: &AwarenessUpdate) -> bool {
-        update.clients.iter().all(|(client_id, entry)| self.owns_client(*client_id) && self.is_own_identity(&entry.json))
+        update.clients.iter().all(|(client_id, entry)| {
+            self.owns_client(*client_id) && self.is_own_identity(&entry.json)
+        })
     }
 
     fn owns_client(&self, client_id: u64) -> bool {

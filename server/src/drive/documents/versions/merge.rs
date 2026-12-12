@@ -2,10 +2,10 @@ use std::collections::BTreeSet;
 
 use chrono::{Duration, NaiveDateTime, Utc};
 
-use crate::db::sql;
 use crate::AppState;
+use crate::db::sql;
 
-use super::history::{NewVersion, KIND_AUTO};
+use super::history::{KIND_AUTO, NewVersion};
 
 const MERGE_WINDOW_MINUTES: i64 = 15;
 
@@ -27,7 +27,14 @@ pub async fn latest_version(state: &AppState, document_id: &str) -> Option<Lates
         .fetch_optional(&state.db)
         .await
         .ok()??;
-    Some(LatestVersion { id, content, kind, label, created_at, editor_ids })
+    Some(LatestVersion {
+        id,
+        content,
+        kind,
+        label,
+        created_at,
+        editor_ids,
+    })
 }
 
 fn parse_timestamp(value: &str) -> Option<NaiveDateTime> {
@@ -41,7 +48,9 @@ pub fn is_plain_auto_save(kind: &str, label: Option<&str>) -> bool {
 }
 
 pub fn can_merge(latest: &LatestVersion, version: &NewVersion<'_>) -> bool {
-    if !is_plain_auto_save(version.kind, version.label) || !is_plain_auto_save(&latest.kind, latest.label.as_deref()) {
+    if !is_plain_auto_save(version.kind, version.label)
+        || !is_plain_auto_save(&latest.kind, latest.label.as_deref())
+    {
         return false;
     }
     started_recently(&latest.created_at)
@@ -49,10 +58,16 @@ pub fn can_merge(latest: &LatestVersion, version: &NewVersion<'_>) -> bool {
 
 pub fn started_recently(created_at: &str) -> bool {
     let merge_window = Duration::minutes(MERGE_WINDOW_MINUTES);
-    parse_timestamp(created_at).is_some_and(|started_at| Utc::now().naive_utc() - started_at < merge_window)
+    parse_timestamp(created_at)
+        .is_some_and(|started_at| Utc::now().naive_utc() - started_at < merge_window)
 }
 
-pub async fn merge_into(state: &AppState, latest: &LatestVersion, version: &NewVersion<'_>, new_editors: BTreeSet<String>) -> Result<(), sqlx::Error> {
+pub async fn merge_into(
+    state: &AppState,
+    latest: &LatestVersion,
+    version: &NewVersion<'_>,
+    new_editors: BTreeSet<String>,
+) -> Result<(), sqlx::Error> {
     let mut editors: BTreeSet<String> = latest
         .editor_ids
         .as_deref()

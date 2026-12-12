@@ -61,7 +61,10 @@ fn locked_error(remaining: Duration) -> (StatusCode, String) {
 
 impl LoginGuard {
     pub fn shared_through(cluster: Arc<Cluster>) -> Self {
-        Self { failures: Mutex::default(), cluster: Some(cluster) }
+        Self {
+            failures: Mutex::default(),
+            cluster: Some(cluster),
+        }
     }
 
     fn remaining_lock(&self, key: &str) -> Option<Duration> {
@@ -70,7 +73,12 @@ impl LoginGuard {
         locked_until.checked_duration_since(Instant::now())
     }
 
-    pub fn ensure_allowed(&self, scope: &str, account: &str, ip_address: &str) -> Result<(), (StatusCode, String)> {
+    pub fn ensure_allowed(
+        &self,
+        scope: &str,
+        account: &str,
+        ip_address: &str,
+    ) -> Result<(), (StatusCode, String)> {
         for key in [account_key(scope, account), address_key(scope, ip_address)] {
             if let Some(remaining) = self.remaining_lock(&key) {
                 return Err(locked_error(remaining));
@@ -88,10 +96,18 @@ impl LoginGuard {
             failures.retain(|_, record| now.duration_since(record.window_started) < lockout);
         }
 
-        let record = failures.entry(key).or_insert(FailureRecord { count: 0, window_started: now, locked_until: None });
+        let record = failures.entry(key).or_insert(FailureRecord {
+            count: 0,
+            window_started: now,
+            locked_until: None,
+        });
         let lock_expired = record.locked_until.is_some_and(|until| until <= now);
         if lock_expired || now.duration_since(record.window_started) > lockout {
-            *record = FailureRecord { count: 0, window_started: now, locked_until: None };
+            *record = FailureRecord {
+                count: 0,
+                window_started: now,
+                locked_until: None,
+            };
         }
 
         record.count += 1;
@@ -100,7 +116,13 @@ impl LoginGuard {
         }
     }
 
-    pub fn record_failure(&self, scope: &str, account: &str, ip_address: &str, rules: LockoutRules) {
+    pub fn record_failure(
+        &self,
+        scope: &str,
+        account: &str,
+        ip_address: &str,
+        rules: LockoutRules,
+    ) {
         if !rules.is_enabled() {
             return;
         }
@@ -116,14 +138,26 @@ impl LoginGuard {
         }
     }
 
-    pub fn record_failure_local(&self, scope: &str, account: &str, ip_address: &str, rules: LockoutRules) {
+    pub fn record_failure_local(
+        &self,
+        scope: &str,
+        account: &str,
+        ip_address: &str,
+        rules: LockoutRules,
+    ) {
         if !rules.is_enabled() {
             return;
         }
-        self.count_failure(account_key(scope, account), rules.max_failures, rules.lockout);
+        self.count_failure(
+            account_key(scope, account),
+            rules.max_failures,
+            rules.lockout,
+        );
         self.count_failure(
             address_key(scope, ip_address),
-            rules.max_failures.saturating_mul(ADDRESS_FAILURE_MULTIPLIER),
+            rules
+                .max_failures
+                .saturating_mul(ADDRESS_FAILURE_MULTIPLIER),
             rules.lockout,
         );
     }
@@ -131,7 +165,10 @@ impl LoginGuard {
     pub fn record_success(&self, scope: &str, account: &str) {
         self.record_success_local(scope, account);
         if let Some(cluster) = &self.cluster {
-            cluster.publish_event(&ClusterEvent::LoginSuccess { scope: scope.to_string(), account: account.to_string() });
+            cluster.publish_event(&ClusterEvent::LoginSuccess {
+                scope: scope.to_string(),
+                account: account.to_string(),
+            });
         }
     }
 

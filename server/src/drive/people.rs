@@ -2,8 +2,8 @@ use std::collections::HashMap;
 
 use serde::Serialize;
 
-use crate::db::sql_owned;
 use crate::AppState;
+use crate::db::sql_owned;
 
 #[derive(Serialize, Clone)]
 pub struct PersonSummary {
@@ -20,7 +20,10 @@ pub async fn load_people(state: &AppState, ids: &[String]) -> HashMap<String, Pe
         return HashMap::new();
     }
 
-    let placeholders = (1..=unique_ids.len()).map(|index| format!("${index}")).collect::<Vec<_>>().join(", ");
+    let placeholders = (1..=unique_ids.len())
+        .map(|index| format!("${index}"))
+        .collect::<Vec<_>>()
+        .join(", ");
     let statement = format!(
         "SELECT u.id, u.username, a.updated_at FROM users u LEFT JOIN user_avatars a ON a.user_id = u.id WHERE u.id IN ({placeholders})"
     );
@@ -34,8 +37,16 @@ pub async fn load_people(state: &AppState, ids: &[String]) -> HashMap<String, Pe
         .unwrap_or_default()
         .into_iter()
         .map(|(id, name, avatar_updated_at)| {
-            let avatar_url = avatar_updated_at.map(|updated_at| format!("/api/users/{id}/avatar?v={updated_at}"));
-            (id.clone(), PersonSummary { id, name, avatar_url })
+            let avatar_url = avatar_updated_at
+                .map(|updated_at| format!("/api/users/{id}/avatar?v={updated_at}"));
+            (
+                id.clone(),
+                PersonSummary {
+                    id,
+                    name,
+                    avatar_url,
+                },
+            )
         })
         .collect()
 }

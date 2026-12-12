@@ -1,20 +1,20 @@
 use axum::{
+    Json,
     extract::{Path, Query, State},
     http::StatusCode,
-    Json,
 };
 use axum_extra::extract::cookie::SignedCookieJar;
 use uuid::Uuid;
 
-use crate::{
-    sharing::access::{require_folder_access, require_owned_folder},
-    compile::latex,
-    drive::projects::{encode_text_blob, paths::clean_project_path, project_role},
-    desktop::devices::{notify_devices, DeviceEvent},
-    drive::models::{CreateProjectRequest, Project, UpdateProjectRequest},
-    AppState,
-};
 use crate::db::sql;
+use crate::{
+    AppState,
+    compile::latex,
+    desktop::devices::{DeviceEvent, notify_devices},
+    drive::models::{CreateProjectRequest, Project, UpdateProjectRequest},
+    drive::projects::{encode_text_blob, paths::clean_project_path, project_role},
+    sharing::access::{require_folder_access, require_owned_folder},
+};
 
 fn default_manifest(name: &str) -> String {
     format!(
@@ -46,7 +46,9 @@ pub async fn list_projects(
     State(state): State<AppState>,
     jar: SignedCookieJar,
 ) -> Result<Json<Vec<Project>>, (StatusCode, String)> {
-    let user_id = jar.get("session_user_id").map(|c| c.value().to_string())
+    let user_id = jar
+        .get("session_user_id")
+        .map(|c| c.value().to_string())
         .ok_or((StatusCode::UNAUTHORIZED, "Not logged in".to_string()))?;
 
     let projects = if let Some(folder_id) = query.folder_id {
@@ -75,16 +77,18 @@ pub async fn list_shared_projects(
     State(state): State<AppState>,
     jar: SignedCookieJar,
 ) -> Result<Json<Vec<Project>>, (StatusCode, String)> {
-    let user_id = jar.get("session_user_id").map(|c| c.value().to_string())
+    let user_id = jar
+        .get("session_user_id")
+        .map(|c| c.value().to_string())
         .ok_or((StatusCode::UNAUTHORIZED, "Not logged in".to_string()))?;
 
-    let projects = sqlx::query_as::<_, Project>(
-        sql("SELECT p.id, p.owner_id, p.folder_id, p.name, p.entrypoint, p.thumbnail_svg, \
+    let projects = sqlx::query_as::<_, Project>(sql(
+        "SELECT p.id, p.owner_id, p.folder_id, p.name, p.entrypoint, p.thumbnail_svg, \
          p.public_role, p.created_at, p.updated_at, c.role as effective_role \
          FROM projects p \
          INNER JOIN project_collaborators c ON c.project_id = p.id AND c.user_id = $1 \
-         WHERE p.deleted_at IS NULL ORDER BY p.updated_at DESC")
-    )
+         WHERE p.deleted_at IS NULL ORDER BY p.updated_at DESC",
+    ))
     .bind(&user_id)
     .fetch_all(&state.db)
     .await
@@ -98,7 +102,9 @@ pub async fn create_project(
     jar: SignedCookieJar,
     Json(payload): Json<CreateProjectRequest>,
 ) -> Result<Json<Project>, (StatusCode, String)> {
-    let user_id = jar.get("session_user_id").map(|c| c.value().to_string())
+    let user_id = jar
+        .get("session_user_id")
+        .map(|c| c.value().to_string())
         .ok_or((StatusCode::UNAUTHORIZED, "Not logged in".to_string()))?;
     require_owned_folder(&state, &payload.folder_id, &user_id).await?;
 
@@ -123,11 +129,17 @@ pub async fn create_project(
     .map_err(crate::http::server_errors::hidden)?;
 
     let seeds = if language == latex::LATEX_LANGUAGE {
-        vec![(latex::LATEX_PROJECT_ENTRYPOINT, latex::LATEX_STARTER.to_string())]
+        vec![(
+            latex::LATEX_PROJECT_ENTRYPOINT,
+            latex::LATEX_STARTER.to_string(),
+        )]
     } else {
         vec![
             ("typst.toml", default_manifest(&slugify(&payload.name))),
-            (latex::TYPST_PROJECT_ENTRYPOINT, "= New Project\n\nStart writing here.\n".to_string()),
+            (
+                latex::TYPST_PROJECT_ENTRYPOINT,
+                "= New Project\n\nStart writing here.\n".to_string(),
+            ),
         ]
     };
     for (path, content) in seeds {
@@ -142,12 +154,17 @@ pub async fn create_project(
         .await;
     }
 
-    crate::integrations::webhooks::emit(&state, &project.owner_id, "created", crate::integrations::webhooks::EventDetails {
-        item_kind: "project",
-        item_id: project.id.clone(),
-        actor_id: user_id.clone(),
-        text: None,
-    });
+    crate::integrations::webhooks::emit(
+        &state,
+        &project.owner_id,
+        "created",
+        crate::integrations::webhooks::EventDetails {
+            item_kind: "project",
+            item_id: project.id.clone(),
+            actor_id: user_id.clone(),
+            text: None,
+        },
+    );
     Ok(Json(project))
 }
 
@@ -172,7 +189,9 @@ pub async fn update_project(
     jar: SignedCookieJar,
     Json(payload): Json<UpdateProjectRequest>,
 ) -> Result<Json<Project>, (StatusCode, String)> {
-    let user_id = jar.get("session_user_id").map(|c| c.value().to_string())
+    let user_id = jar
+        .get("session_user_id")
+        .map(|c| c.value().to_string())
         .ok_or((StatusCode::UNAUTHORIZED, "Not logged in".to_string()))?;
 
     let mut project = sqlx::query_as::<_, Project>(
@@ -193,7 +212,11 @@ pub async fn update_project(
     }
     if let Some(folder_id) = payload.folder_id {
         require_owned_folder(&state, &Some(folder_id.clone()), &user_id).await?;
-        project.folder_id = if folder_id.is_empty() { None } else { Some(folder_id) };
+        project.folder_id = if folder_id.is_empty() {
+            None
+        } else {
+            Some(folder_id)
+        };
     }
     if let Some(public_role) = payload.public_role {
         project.public_role = crate::sharing::links::parse_public_role(&public_role)?;
@@ -218,7 +241,11 @@ pub async fn update_project(
     .await
     .map_err(crate::http::server_errors::hidden)?;
 
-    crate::sharing::access::revalidate_resource(&state, crate::sharing::access::Resource::Project(id.clone())).await;
+    crate::sharing::access::revalidate_resource(
+        &state,
+        crate::sharing::access::Resource::Project(id.clone()),
+    )
+    .await;
     notify_devices(&state, &user_id, DeviceEvent::structure()).await;
 
     Ok(Json(project))
@@ -230,10 +257,21 @@ pub async fn delete_project(
     jar: SignedCookieJar,
     session: Option<axum::Extension<crate::accounts::sessions::ActiveSession>>,
 ) -> Result<StatusCode, (StatusCode, String)> {
-    let user_id = jar.get("session_user_id").map(|c| c.value().to_string())
+    let user_id = jar
+        .get("session_user_id")
+        .map(|c| c.value().to_string())
         .ok_or((StatusCode::UNAUTHORIZED, "Not logged in".to_string()))?;
-    let deleted_by = session.map(|axum::Extension(active)| active.user_id).unwrap_or_else(|| user_id.clone());
-    crate::trash::move_to_trash(&state, crate::trash::TrashKind::Project, &id, &user_id, &deleted_by).await?;
+    let deleted_by = session
+        .map(|axum::Extension(active)| active.user_id)
+        .unwrap_or_else(|| user_id.clone());
+    crate::trash::move_to_trash(
+        &state,
+        crate::trash::TrashKind::Project,
+        &id,
+        &user_id,
+        &deleted_by,
+    )
+    .await?;
     notify_devices(&state, &user_id, DeviceEvent::structure()).await;
 
     Ok(StatusCode::NO_CONTENT)

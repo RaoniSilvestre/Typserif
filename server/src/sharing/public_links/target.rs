@@ -1,14 +1,14 @@
 use std::collections::HashMap;
 
-use super::policy::load_policy;
 use super::Format;
+use super::policy::load_policy;
+use crate::AppState;
 use crate::compile::compiler::ProjectInput;
 use crate::compile::latex;
 use crate::db::{sql, timestamp_now};
 use crate::drive::documents::versions::current_text;
 use crate::drive::models::Project;
 use crate::sharing::access::{self, AccessRole};
-use crate::AppState;
 
 #[derive(sqlx::FromRow)]
 pub struct LinkTarget {
@@ -58,14 +58,18 @@ pub async fn find(state: &AppState, slug: &str, format: Format) -> Option<LinkTa
 }
 
 async fn document_input(state: &AppState, document_id: &str) -> Option<ProjectInput> {
-    let (owner_id,) = sqlx::query_as::<_, (String,)>(sql("SELECT owner_id FROM documents WHERE id = $1 AND deleted_at IS NULL"))
-        .bind(document_id)
-        .fetch_optional(&state.db)
-        .await
-        .ok()??;
+    let (owner_id,) = sqlx::query_as::<_, (String,)>(sql(
+        "SELECT owner_id FROM documents WHERE id = $1 AND deleted_at IS NULL",
+    ))
+    .bind(document_id)
+    .fetch_optional(&state.db)
+    .await
+    .ok()??;
     let (document, _) = access::document_role(state, document_id, &Some(owner_id)).await?;
     let text = current_text(state, &document.id).await.unwrap_or_default();
-    let files = crate::drive::documents::assets::compile_files(state, &document, AccessRole::Viewer, &None).await;
+    let files =
+        crate::drive::documents::assets::compile_files(state, &document, AccessRole::Viewer, &None)
+            .await;
     let mut input = latex::document_input(&document, text, files);
     crate::packages::imports::attach_imported(state, &mut input, "").await;
     Some(input)
@@ -93,9 +97,19 @@ pub async fn compile_input(state: &AppState, target: &LinkTarget) -> Option<Proj
 
 pub async fn record_view(state: &AppState, link_id: &str, format: Format) {
     let statement = match format {
-        Format::Pdf => "UPDATE public_links SET view_count = view_count + 1, last_viewed_at = $1 WHERE id = $2",
-        Format::Slides => "UPDATE public_links SET slides_view_count = slides_view_count + 1, slides_last_viewed_at = $1 WHERE id = $2",
-        Format::Speaker => "UPDATE public_links SET speaker_view_count = speaker_view_count + 1, speaker_last_viewed_at = $1 WHERE id = $2",
+        Format::Pdf => {
+            "UPDATE public_links SET view_count = view_count + 1, last_viewed_at = $1 WHERE id = $2"
+        }
+        Format::Slides => {
+            "UPDATE public_links SET slides_view_count = slides_view_count + 1, slides_last_viewed_at = $1 WHERE id = $2"
+        }
+        Format::Speaker => {
+            "UPDATE public_links SET speaker_view_count = speaker_view_count + 1, speaker_last_viewed_at = $1 WHERE id = $2"
+        }
     };
-    let _ = sqlx::query(sql(statement)).bind(timestamp_now()).bind(link_id).execute(&state.db).await;
+    let _ = sqlx::query(sql(statement))
+        .bind(timestamp_now())
+        .bind(link_id)
+        .execute(&state.db)
+        .await;
 }

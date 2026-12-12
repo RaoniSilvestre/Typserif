@@ -2,8 +2,8 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use tokio::sync::RwLock;
-use yrs::sync::Awareness;
 use yrs::Subscription;
+use yrs::sync::Awareness;
 use yrs_axum::broadcast::BroadcastGroup;
 
 use crate::AppState;
@@ -20,7 +20,10 @@ pub type LiveRooms = HashMap<String, LiveRoom>;
 
 pub async fn activity(state: &AppState) -> (usize, usize) {
     let rooms = state.live_rooms.lock().await;
-    (rooms.len(), rooms.values().map(|room| room.connections).sum())
+    (
+        rooms.len(),
+        rooms.values().map(|room| room.connections).sum(),
+    )
 }
 
 pub async fn join_existing(state: &AppState, room_id: &str) -> Option<Arc<BroadcastGroup>> {
@@ -41,8 +44,16 @@ pub async fn join_or_create(
         return (room.broadcast.clone(), false);
     }
     let broadcast = Arc::new(BroadcastGroup::new(awareness.clone(), BROADCAST_BUFFER).await);
-    let preview_updates = crate::compile::live::changes::watch_room(awareness.read().await.doc(), room_id);
-    rooms.insert(room_id.to_string(), LiveRoom { broadcast: broadcast.clone(), connections: 1, _preview_updates: preview_updates });
+    let preview_updates =
+        crate::compile::live::changes::watch_room(awareness.read().await.doc(), room_id);
+    rooms.insert(
+        room_id.to_string(),
+        LiveRoom {
+            broadcast: broadcast.clone(),
+            connections: 1,
+            _preview_updates: preview_updates,
+        },
+    );
     crate::realtime::live_documents::register(state, room_id, awareness).await;
     (broadcast, true)
 }

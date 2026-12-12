@@ -1,9 +1,9 @@
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 
+use crate::AppState;
 use crate::api::keys::hash_key;
 use crate::db::sql;
-use crate::AppState;
 
 const RATE_WINDOW_SECONDS: u64 = 60;
 const WORKSPACE_HEADER: &str = "x-workspace";
@@ -25,7 +25,9 @@ impl ApiScope {
     }
 
     pub fn parse(value: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|scope| scope.as_str() == value.trim())
+        Self::ALL
+            .into_iter()
+            .find(|scope| scope.as_str() == value.trim())
     }
 }
 
@@ -53,7 +55,11 @@ fn bearer_token(headers: &HeaderMap) -> Option<String> {
 }
 
 pub fn effective_rate_limit(key_rate_limit: i64, account_rate_limit: i64) -> i64 {
-    if key_rate_limit > 0 { key_rate_limit.min(account_rate_limit) } else { account_rate_limit }
+    if key_rate_limit > 0 {
+        key_rate_limit.min(account_rate_limit)
+    } else {
+        account_rate_limit
+    }
 }
 
 async fn within_rate_limit(state: &AppState, key_id: &str, rate_limit: i64) -> bool {
@@ -80,22 +86,42 @@ fn requested_workspace(headers: &HeaderMap) -> Option<String> {
         .filter(|value| !value.is_empty() && value != "personal")
 }
 
-async fn acting_account(state: &AppState, headers: &HeaderMap, user_id: &str) -> Result<String, Response> {
+async fn acting_account(
+    state: &AppState,
+    headers: &HeaderMap,
+    user_id: &str,
+) -> Result<String, Response> {
     let Some(team_id) = requested_workspace(headers) else {
         return Ok(user_id.to_string());
     };
     if !crate::teams::policy::load_policy(state).await.enabled {
-        return Err(reject(StatusCode::FORBIDDEN, "Team spaces are turned off on this server"));
+        return Err(reject(
+            StatusCode::FORBIDDEN,
+            "Team spaces are turned off on this server",
+        ));
     }
-    if crate::teams::membership(state, &team_id, user_id).await.is_none() {
-        return Err(reject(StatusCode::FORBIDDEN, "You are not a member of this team"));
+    if crate::teams::membership(state, &team_id, user_id)
+        .await
+        .is_none()
+    {
+        return Err(reject(
+            StatusCode::FORBIDDEN,
+            "You are not a member of this team",
+        ));
     }
     Ok(team_id)
 }
 
-pub async fn authenticate(state: &AppState, headers: &HeaderMap, scope: ApiScope) -> Result<ApiCaller, Response> {
+pub async fn authenticate(
+    state: &AppState,
+    headers: &HeaderMap,
+    scope: ApiScope,
+) -> Result<ApiCaller, Response> {
     let token = bearer_token(headers).ok_or_else(|| {
-        reject(StatusCode::UNAUTHORIZED, "Missing or invalid Authorization header. Use: Authorization: Bearer <api-key>")
+        reject(
+            StatusCode::UNAUTHORIZED,
+            "Missing or invalid Authorization header. Use: Authorization: Bearer <api-key>",
+        )
     })?;
 
     let row = sqlx::query_as::<_, (String, String, String, Option<String>, i64)>(sql(
@@ -106,7 +132,10 @@ pub async fn authenticate(state: &AppState, headers: &HeaderMap, scope: ApiScope
     .await
     .map_err(|error| {
         tracing::error!("API key lookup failed: {error}");
-        reject(StatusCode::INTERNAL_SERVER_ERROR, crate::http::server_errors::GENERIC_MESSAGE)
+        reject(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            crate::http::server_errors::GENERIC_MESSAGE,
+        )
     })?;
 
     let Some((key_id, user_id, scopes, expires_at, key_rate_limit)) = row else {
@@ -125,18 +154,38 @@ pub async fn authenticate(state: &AppState, headers: &HeaderMap, scope: ApiScope
 
     let limits = crate::api::limits::effective_limits(state, &user_id).await;
     if !limits.api_enabled {
-        return Err(reject(StatusCode::FORBIDDEN, "API access is disabled for this account"));
+        return Err(reject(
+            StatusCode::FORBIDDEN,
+            "API access is disabled for this account",
+        ));
     }
-    if limits.daily_quota > 0 && crate::api::limits::requests_today(state, &user_id).await + crate::api::usage_buffer::pending_today(&user_id) >= limits.daily_quota {
-        return Err(reject(StatusCode::TOO_MANY_REQUESTS, "Daily request quota reached for this account."));
+    if limits.daily_quota > 0
+        && crate::api::limits::requests_today(state, &user_id).await
+            + crate::api::usage_buffer::pending_today(&user_id)
+            >= limits.daily_quota
+    {
+        return Err(reject(
+            StatusCode::TOO_MANY_REQUESTS,
+            "Daily request quota reached for this account.",
+        ));
     }
 
-    let key_limited = key_rate_limit > 0 && !within_rate_limit(state, &format!("key:{key_id}"), key_rate_limit).await;
-    if key_limited || !within_rate_limit(state, &format!("account:{user_id}"), limits.rate_limit).await {
-        return Err(reject(StatusCode::TOO_MANY_REQUESTS, "Rate limit exceeded. Max requests per minute reached."));
+    let key_limited = key_rate_limit > 0
+        && !within_rate_limit(state, &format!("key:{key_id}"), key_rate_limit).await;
+    if key_limited
+        || !within_rate_limit(state, &format!("account:{user_id}"), limits.rate_limit).await
+    {
+        return Err(reject(
+            StatusCode::TOO_MANY_REQUESTS,
+            "Rate limit exceeded. Max requests per minute reached.",
+        ));
     }
 
     let account_id = acting_account(state, headers, &user_id).await?;
     crate::api::usage_buffer::note(&key_id, &user_id);
-    Ok(ApiCaller { key_id, user_id, account_id })
+    Ok(ApiCaller {
+        key_id,
+        user_id,
+        account_id,
+    })
 }

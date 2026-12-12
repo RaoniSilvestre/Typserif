@@ -1,14 +1,14 @@
+use axum::Json;
 use axum::extract::State;
 use axum::http::HeaderMap;
 use axum::response::Response;
-use axum::Json;
 use serde::Serialize;
 use sqlx::FromRow;
 
 use super::database_error;
-use crate::api::authentication::{authenticate, ApiScope};
-use crate::db::sql;
 use crate::AppState;
+use crate::api::authentication::{ApiScope, authenticate};
+use crate::db::sql;
 
 #[derive(Serialize, FromRow)]
 pub struct FolderSummary {
@@ -19,7 +19,10 @@ pub struct FolderSummary {
     pub created_at: String,
 }
 
-pub async fn list_folders(State(state): State<AppState>, headers: HeaderMap) -> Result<Json<Vec<FolderSummary>>, Response> {
+pub async fn list_folders(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<Json<Vec<FolderSummary>>, Response> {
     let caller = authenticate(&state, &headers, ApiScope::Read).await?;
     sqlx::query_as::<_, FolderSummary>(sql(
         "SELECT id, parent_id, name, color, created_at FROM folders WHERE owner_id = $1 AND deleted_at IS NULL ORDER BY name ASC",

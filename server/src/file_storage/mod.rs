@@ -37,16 +37,24 @@ pub struct FileStorage {
 }
 
 fn environment_flag(name: &str) -> bool {
-    std::env::var(name).map(|value| value.eq_ignore_ascii_case("true") || value == "1").unwrap_or(false)
+    std::env::var(name)
+        .map(|value| value.eq_ignore_ascii_case("true") || value == "1")
+        .unwrap_or(false)
 }
 
 fn non_empty_environment(name: &str) -> Option<String> {
-    std::env::var(name).ok().map(|value| value.trim().to_string()).filter(|value| !value.is_empty())
+    std::env::var(name)
+        .ok()
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
 }
 
 fn storage_error(error: object_store::Error) -> ApiError {
     tracing::error!("object storage request failed: {error}");
-    (StatusCode::BAD_GATEWAY, "File storage is unavailable".to_string())
+    (
+        StatusCode::BAD_GATEWAY,
+        "File storage is unavailable".to_string(),
+    )
 }
 
 fn build_remote(bucket: String) -> RemoteStore {
@@ -55,7 +63,9 @@ fn build_remote(bucket: String) -> RemoteStore {
         .with_region(non_empty_environment("S3_REGION").unwrap_or_else(|| "us-east-1".to_string()))
         .with_virtual_hosted_style_request(environment_flag("S3_VIRTUAL_HOSTED_STYLE"));
     if let Some(endpoint) = non_empty_environment("S3_ENDPOINT") {
-        builder = builder.with_allow_http(endpoint.starts_with("http://")).with_endpoint(endpoint);
+        builder = builder
+            .with_allow_http(endpoint.starts_with("http://"))
+            .with_endpoint(endpoint);
     }
     if let Some(access_key) = non_empty_environment("S3_ACCESS_KEY_ID") {
         builder = builder.with_access_key_id(access_key);
@@ -68,7 +78,9 @@ fn build_remote(bucket: String) -> RemoteStore {
         .build()
         .expect("Invalid object storage configuration. Check the S3_* environment variables.");
     let configured_prefix = non_empty_environment("S3_PREFIX");
-    let old_prefix = configured_prefix.is_none().then(|| OLD_DEFAULT_PREFIX.to_string());
+    let old_prefix = configured_prefix
+        .is_none()
+        .then(|| OLD_DEFAULT_PREFIX.to_string());
     let prefix = configured_prefix.unwrap_or_else(|| DEFAULT_PREFIX.to_string());
     RemoteStore {
         store: Arc::new(store),
@@ -122,17 +134,28 @@ impl FileStorage {
     pub async fn store(&self, data: Vec<u8>) -> Result<StoredData, ApiError> {
         let size_bytes = data.len() as i64;
         let Some(remote) = &self.remote else {
-            return Ok(StoredData { inline_data: data, storage_key: None, size_bytes });
+            return Ok(StoredData {
+                inline_data: data,
+                storage_key: None,
+                size_bytes,
+            });
         };
 
         let storage_key = format!("{}/{}", Self::files_prefix(remote), Uuid::new_v4());
         remote
             .store
-            .put(&ObjectPath::from(storage_key.as_str()), PutPayload::from(data.clone()))
+            .put(
+                &ObjectPath::from(storage_key.as_str()),
+                PutPayload::from(data.clone()),
+            )
             .await
             .map_err(storage_error)?;
         self.cache.insert(&storage_key, data);
-        Ok(StoredData { inline_data: Vec::new(), storage_key: Some(storage_key), size_bytes })
+        Ok(StoredData {
+            inline_data: Vec::new(),
+            storage_key: Some(storage_key),
+            size_bytes,
+        })
     }
 
     pub async fn delete(&self, storage_key: &str) {
@@ -142,11 +165,17 @@ impl FileStorage {
         };
         match remote.store.delete(&ObjectPath::from(storage_key)).await {
             Ok(()) | Err(object_store::Error::NotFound { .. }) => {}
-            Err(error) => tracing::warn!("Could not delete {storage_key} from object storage, trying again within the hour: {error}"),
+            Err(error) => tracing::warn!(
+                "Could not delete {storage_key} from object storage, trying again within the hour: {error}"
+            ),
         }
     }
 
-    pub async fn load(&self, inline_data: Vec<u8>, storage_key: Option<String>) -> Result<Vec<u8>, ApiError> {
+    pub async fn load(
+        &self,
+        inline_data: Vec<u8>,
+        storage_key: Option<String>,
+    ) -> Result<Vec<u8>, ApiError> {
         let Some(storage_key) = storage_key else {
             return Ok(inline_data);
         };
@@ -173,17 +202,32 @@ impl FileStorage {
         Ok(data)
     }
 
-    pub async fn load_named(&self, rows: Vec<(String, Vec<u8>, Option<String>)>) -> Result<Vec<(String, Vec<u8>)>, ApiError> {
-        let loads = rows.into_iter().map(|(name, inline_data, storage_key)| async move {
-            self.load(inline_data, storage_key).await.map(|data| (name, data))
-        });
+    pub async fn load_named(
+        &self,
+        rows: Vec<(String, Vec<u8>, Option<String>)>,
+    ) -> Result<Vec<(String, Vec<u8>)>, ApiError> {
+        let loads = rows
+            .into_iter()
+            .map(|(name, inline_data, storage_key)| async move {
+                self.load(inline_data, storage_key)
+                    .await
+                    .map(|data| (name, data))
+            });
         join_all(loads).await.into_iter().collect()
     }
 
-    pub async fn load_named_skipping_failures(&self, rows: Vec<(String, Vec<u8>, Option<String>)>) -> Vec<(String, Vec<u8>)> {
-        let loads = rows.into_iter().map(|(name, inline_data, storage_key)| async move {
-            self.load(inline_data, storage_key).await.ok().map(|data| (name, data))
-        });
+    pub async fn load_named_skipping_failures(
+        &self,
+        rows: Vec<(String, Vec<u8>, Option<String>)>,
+    ) -> Vec<(String, Vec<u8>)> {
+        let loads = rows
+            .into_iter()
+            .map(|(name, inline_data, storage_key)| async move {
+                self.load(inline_data, storage_key)
+                    .await
+                    .ok()
+                    .map(|data| (name, data))
+            });
         join_all(loads).await.into_iter().flatten().collect()
     }
 }

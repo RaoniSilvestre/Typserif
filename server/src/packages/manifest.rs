@@ -40,12 +40,14 @@ impl TemplateMeta {
         let folder = clean_path(&self.path);
         let entrypoint = format!("{folder}/{}", clean_path(&self.entrypoint));
         if folder.is_empty() || !paths.contains(&entrypoint.as_str()) {
-            return Err(format!("The [template] section needs a main file at {entrypoint}, which is not in the project"));
+            return Err(format!(
+                "The [template] section needs a main file at {entrypoint}, which is not in the project"
+            ));
         }
         match &self.thumbnail {
-            Some(thumbnail) if !paths.contains(&clean_path(thumbnail)) => {
-                Err(format!("The template thumbnail {thumbnail} is not in the project"))
-            }
+            Some(thumbnail) if !paths.contains(&clean_path(thumbnail)) => Err(format!(
+                "The template thumbnail {thumbnail} is not in the project"
+            )),
             _ => Ok(()),
         }
     }
@@ -62,8 +64,16 @@ mod tests {
         )
         .unwrap();
         let template = manifest.template.unwrap();
-        assert!(template.check_files(&["template/main.typ", "thumbnail.png"]).is_ok());
+        assert!(
+            template
+                .check_files(&["template/main.typ", "thumbnail.png"])
+                .is_ok()
+        );
         assert!(template.check_files(&["template/main.typ"]).is_err());
-        assert!(template.check_files(&["main.typ", "thumbnail.png"]).is_err());
+        assert!(
+            template
+                .check_files(&["main.typ", "thumbnail.png"])
+                .is_err()
+        );
     }
 }

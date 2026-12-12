@@ -1,6 +1,6 @@
+use axum::Json;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use axum::Json;
 use serde::Serialize;
 
 use crate::compile::compiler::CompileFailure;
@@ -37,7 +37,11 @@ pub struct CompileErrorResponse {
 
 impl CompileErrorResponse {
     fn new(engine: &str, details: Vec<CompileErrorDetail>) -> Self {
-        let summary = details.iter().map(CompileErrorDetail::located).collect::<Vec<_>>().join("; ");
+        let summary = details
+            .iter()
+            .map(CompileErrorDetail::located)
+            .collect::<Vec<_>>()
+            .join("; ");
         let error = if summary.is_empty() {
             format!("{engine} compilation failed.")
         } else {
@@ -50,13 +54,21 @@ impl CompileErrorResponse {
         if lines_before_code == 0 {
             return self;
         }
-        let engine = self.error.split(' ').next().unwrap_or("Document").to_string();
+        let engine = self
+            .error
+            .split(' ')
+            .next()
+            .unwrap_or("Document")
+            .to_string();
         let details = self
             .details
             .into_iter()
             .map(|mut detail| {
                 if detail.file.is_none() {
-                    detail.line = detail.line.and_then(|line| line.checked_sub(lines_before_code)).filter(|line| *line > 0);
+                    detail.line = detail
+                        .line
+                        .and_then(|line| line.checked_sub(lines_before_code))
+                        .filter(|line| *line > 0);
                     if detail.line.is_none() {
                         detail.column = None;
                     }
@@ -85,7 +97,10 @@ fn line_and_column(code: &str, offset: usize) -> (usize, usize) {
     (line, column)
 }
 
-pub fn typst_error_report(source: Option<&str>, diagnostics: CompileFailure) -> CompileErrorResponse {
+pub fn typst_error_report(
+    source: Option<&str>,
+    diagnostics: CompileFailure,
+) -> CompileErrorResponse {
     let details = diagnostics
         .into_iter()
         .map(|(diagnostic, range)| {
@@ -126,27 +141,56 @@ pub enum FailureReport {
 
 pub fn failure_report(source: Option<&str>, failure: RenderFailure) -> FailureReport {
     match failure {
-        RenderFailure::Typst(diagnostics) => FailureReport::Compile(typst_error_report(source, diagnostics)),
-        RenderFailure::Latex { entrypoint, problems } => FailureReport::Compile(latex_error_report(&entrypoint, problems)),
-        RenderFailure::Unsupported(message) => FailureReport::Compile(CompileErrorResponse { error: message, details: Vec::new() }),
-        RenderFailure::LatexTurnedOff => {
-            FailureReport::Other((StatusCode::FORBIDDEN, crate::compile::latex::policy::TURNED_OFF_MESSAGE).into_response())
+        RenderFailure::Typst(diagnostics) => {
+            FailureReport::Compile(typst_error_report(source, diagnostics))
         }
-        RenderFailure::Stopped => {
-            FailureReport::Other((StatusCode::INTERNAL_SERVER_ERROR, "Compilation stopped unexpectedly").into_response())
-        }
-        RenderFailure::Busy => FailureReport::Other((StatusCode::SERVICE_UNAVAILABLE, crate::compile::handlers::BUSY_MESSAGE).into_response()),
-        RenderFailure::TimedOut => {
-            FailureReport::Compile(CompileErrorResponse { error: crate::compile::handlers::TIMED_OUT_MESSAGE.to_string(), details: Vec::new() })
-        }
+        RenderFailure::Latex {
+            entrypoint,
+            problems,
+        } => FailureReport::Compile(latex_error_report(&entrypoint, problems)),
+        RenderFailure::Unsupported(message) => FailureReport::Compile(CompileErrorResponse {
+            error: message,
+            details: Vec::new(),
+        }),
+        RenderFailure::LatexTurnedOff => FailureReport::Other(
+            (
+                StatusCode::FORBIDDEN,
+                crate::compile::latex::policy::TURNED_OFF_MESSAGE,
+            )
+                .into_response(),
+        ),
+        RenderFailure::Stopped => FailureReport::Other(
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Compilation stopped unexpectedly",
+            )
+                .into_response(),
+        ),
+        RenderFailure::Busy => FailureReport::Other(
+            (
+                StatusCode::SERVICE_UNAVAILABLE,
+                crate::compile::handlers::BUSY_MESSAGE,
+            )
+                .into_response(),
+        ),
+        RenderFailure::TimedOut => FailureReport::Compile(CompileErrorResponse {
+            error: crate::compile::handlers::TIMED_OUT_MESSAGE.to_string(),
+            details: Vec::new(),
+        }),
     }
 }
 
-pub fn failure_response(source: Option<&str>, lines_before_code: usize, failure: RenderFailure) -> Response {
+pub fn failure_response(
+    source: Option<&str>,
+    lines_before_code: usize,
+    failure: RenderFailure,
+) -> Response {
     match failure_report(source, failure) {
-        FailureReport::Compile(report) => {
-            (StatusCode::UNPROCESSABLE_ENTITY, Json(report.without_wrapper_lines(lines_before_code))).into_response()
-        }
+        FailureReport::Compile(report) => (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            Json(report.without_wrapper_lines(lines_before_code)),
+        )
+            .into_response(),
         FailureReport::Other(response) => response,
     }
 }

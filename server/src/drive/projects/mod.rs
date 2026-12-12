@@ -10,17 +10,17 @@ pub mod zip_import;
 
 use axum::http::StatusCode;
 use std::collections::{HashMap, HashSet};
-use yrs::{Doc, GetString, ReadTxn, StateVector, Text, Transact};
-use yrs::updates::decoder::Decode;
 use yrs::Update;
+use yrs::updates::decoder::Decode;
+use yrs::{Doc, GetString, ReadTxn, StateVector, Text, Transact};
 
+use crate::db::sql;
 use crate::{
-    sharing::access::{inherited_role, strongest_role, AccessRole},
+    AppState,
     compile::compiler::ProjectInput,
     drive::models::Project,
-    AppState,
+    sharing::access::{AccessRole, inherited_role, strongest_role},
 };
-use crate::db::sql;
 
 const TEXT_NAME: &str = "typst";
 
@@ -28,7 +28,9 @@ pub fn encode_text_blob(text: &str) -> Vec<u8> {
     let doc = Doc::new();
     let handle = doc.get_or_insert_text(TEXT_NAME);
     handle.insert(&mut doc.transact_mut(), 0, text);
-    let bytes = doc.transact().encode_state_as_update_v1(&StateVector::default());
+    let bytes = doc
+        .transact()
+        .encode_state_as_update_v1(&StateVector::default());
     bytes
 }
 
@@ -44,9 +46,11 @@ pub fn decode_text_blob(blob: &[u8]) -> String {
 
 pub(crate) fn is_text_path(path: &str) -> bool {
     let lower = path.to_lowercase();
-    [".typ", ".tex", ".toml", ".bib", ".csl", ".yml", ".yaml", ".json", ".md", ".txt", ".csv"]
-        .iter()
-        .any(|ext| lower.ends_with(ext))
+    [
+        ".typ", ".tex", ".toml", ".bib", ".csl", ".yml", ".yaml", ".json", ".md", ".txt", ".csv",
+    ]
+    .iter()
+    .any(|ext| lower.ends_with(ext))
 }
 
 fn can_edit_role(role: &str) -> bool {
@@ -73,16 +77,24 @@ pub async fn editable_project(
 
 fn is_entrypoint_candidate(path: &str) -> bool {
     let lower = path.to_lowercase();
-    lower.ends_with(".typ") || (lower.ends_with(".tex") && crate::compile::latex::policy::is_enabled())
+    lower.ends_with(".typ")
+        || (lower.ends_with(".tex") && crate::compile::latex::policy::is_enabled())
 }
 
 pub fn project_entrypoint_after_removal(current: &str, remaining_paths: &[String]) -> String {
-    let mut candidates: Vec<&String> = remaining_paths.iter().filter(|path| is_entrypoint_candidate(path)).collect();
+    let mut candidates: Vec<&String> = remaining_paths
+        .iter()
+        .filter(|path| is_entrypoint_candidate(path))
+        .collect();
     candidates.sort_by_key(|path| {
-        let is_main = path.eq_ignore_ascii_case("main.typ") || path.eq_ignore_ascii_case("main.tex");
+        let is_main =
+            path.eq_ignore_ascii_case("main.typ") || path.eq_ignore_ascii_case("main.tex");
         (!is_main, path.matches('/').count(), path.to_lowercase())
     });
-    candidates.first().map(|path| path.to_string()).unwrap_or_else(|| current.to_string())
+    candidates
+        .first()
+        .map(|path| path.to_string())
+        .unwrap_or_else(|| current.to_string())
 }
 
 pub async fn project_role(
@@ -103,9 +115,9 @@ pub async fn project_role(
         if &project.owner_id == uid {
             return Some((project, "owner".to_string()));
         }
-        role = sqlx::query_as::<_, (String,)>(
-            sql("SELECT role FROM project_collaborators WHERE project_id = $1 AND user_id = $2"),
-        )
+        role = sqlx::query_as::<_, (String,)>(sql(
+            "SELECT role FROM project_collaborators WHERE project_id = $1 AND user_id = $2",
+        ))
         .bind(project_id)
         .bind(uid)
         .fetch_optional(&state.db)
@@ -113,8 +125,14 @@ pub async fn project_role(
         .ok()
         .flatten()
         .and_then(|(role,)| AccessRole::from_share_role(&role));
-        role = strongest_role(role, inherited_role(state, &project.folder_id, &project.owner_id, user_id_opt).await);
-        role = strongest_role(role, crate::teams::content_role(state, &project.owner_id, uid).await);
+        role = strongest_role(
+            role,
+            inherited_role(state, &project.folder_id, &project.owner_id, user_id_opt).await,
+        );
+        role = strongest_role(
+            role,
+            crate::teams::content_role(state, &project.owner_id, uid).await,
+        );
     }
 
     let public_role = crate::sharing::links::public_access(
@@ -149,7 +167,8 @@ pub async fn assemble_project(
     reader: ProjectReader<'_>,
 ) -> ProjectInput {
     let stored = crate::drive::projects::file_data::load(state, &project.id).await;
-    let mut files: HashMap<String, Vec<u8>> = HashMap::with_capacity(stored.len() + overrides.len());
+    let mut files: HashMap<String, Vec<u8>> =
+        HashMap::with_capacity(stored.len() + overrides.len());
     let mut text_paths: Vec<String> = Vec::new();
     for file in stored {
         let (data, is_text) = match overrides.remove(&file.path) {
@@ -176,14 +195,32 @@ pub async fn assemble_project(
             .collect(),
         ProjectReader::Collaborator(_) => Vec::new(),
     };
-    let uploaded = crate::drive::files::data::account_files(state, &project.owner_id, &source_texts, &project_paths).await;
-    files.extend(uploaded.into_iter().filter(|(_, data)| matches!(reader, ProjectReader::Owner) || crate::compile::fonts::is_font_data(data)));
-    let all_sources: Vec<&str> = text_paths.iter().filter_map(|path| files.get(path)).filter_map(|data| std::str::from_utf8(data).ok()).collect();
+    let uploaded = crate::drive::files::data::account_files(
+        state,
+        &project.owner_id,
+        &source_texts,
+        &project_paths,
+    )
+    .await;
+    files.extend(uploaded.into_iter().filter(|(_, data)| {
+        matches!(reader, ProjectReader::Owner) || crate::compile::fonts::is_font_data(data)
+    }));
+    let all_sources: Vec<&str> = text_paths
+        .iter()
+        .filter_map(|path| files.get(path))
+        .filter_map(|data| std::str::from_utf8(data).ok())
+        .collect();
     let drawing_reader = match reader {
         ProjectReader::Owner => None,
         ProjectReader::Collaborator(user_id) => user_id,
     };
-    let drawings = crate::drive::drawing_images::compile_images(state, &project.owner_id, &all_sources, drawing_reader).await;
+    let drawings = crate::drive::drawing_images::compile_images(
+        state,
+        &project.owner_id,
+        &all_sources,
+        drawing_reader,
+    )
+    .await;
     for (path, data) in drawings {
         if !project_paths.contains(&path) {
             files.insert(path, data);
@@ -199,7 +236,11 @@ pub async fn assemble_project(
         ProjectReader::Owner => project.owner_id.clone(),
         ProjectReader::Collaborator(user_id) => user_id.unwrap_or_default().to_string(),
     };
-    let mut input = ProjectInput { entrypoint: project.entrypoint.clone(), files, packages: HashMap::new() };
+    let mut input = ProjectInput {
+        entrypoint: project.entrypoint.clone(),
+        files,
+        packages: HashMap::new(),
+    };
     crate::packages::imports::attach_imported(state, &mut input, &package_account).await;
     input
 }

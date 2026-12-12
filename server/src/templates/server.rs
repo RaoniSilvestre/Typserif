@@ -1,19 +1,19 @@
 use std::collections::HashMap;
 
-use axum::extract::{Path, State};
-use axum::http::{header, StatusCode};
-use axum::response::{IntoResponse, Response};
 use axum::Json;
+use axum::extract::{Path, State};
+use axum::http::{StatusCode, header};
+use axum::response::{IntoResponse, Response};
 
 use super::create::mime_type;
-use super::files::{check_layout, check_limits, TemplateFile};
-use super::index::{author_name, version_parts, Template};
-use super::{internal_error, self_imports, ApiError};
+use super::files::{TemplateFile, check_layout, check_limits};
+use super::index::{Template, author_name, version_parts};
+use super::{ApiError, internal_error, self_imports};
+use crate::AppState;
 use crate::accounts::signed_in::ActingAccount;
 use crate::db::sql;
-use crate::packages::imports::{load_version, visible_version_id, PackageImport};
-use crate::packages::manifest::{clean_path, Manifest};
-use crate::AppState;
+use crate::packages::imports::{PackageImport, load_version, visible_version_id};
+use crate::packages::manifest::{Manifest, clean_path};
 
 type VersionRow = (String, String, String, String, Option<Vec<u8>>);
 
@@ -35,7 +35,12 @@ fn template_from(package: &PackageImport, manifest: &[u8], created_at: &str) -> 
         name: package.name.clone(),
         version: package.version.clone(),
         description: details.description.unwrap_or_default(),
-        authors: details.authors.iter().map(|author| author_name(author)).filter(|name| !name.is_empty()).collect(),
+        authors: details
+            .authors
+            .iter()
+            .map(|author| author_name(author))
+            .filter(|name| !name.is_empty())
+            .collect(),
         categories: details.categories,
         disciplines: details.disciplines,
         keywords: details.keywords,
@@ -67,11 +72,16 @@ async fn visible_versions(state: &AppState, account_id: &str) -> Result<Vec<Vers
     .map_err(internal_error)
 }
 
-pub async fn list_templates(State(state): State<AppState>, ActingAccount(account_id): ActingAccount) -> Result<Json<Vec<Template>>, ApiError> {
+pub async fn list_templates(
+    State(state): State<AppState>,
+    ActingAccount(account_id): ActingAccount,
+) -> Result<Json<Vec<Template>>, ApiError> {
     let mut latest: HashMap<(String, String), VersionRow> = HashMap::new();
     for row in visible_versions(&state, &account_id).await? {
         let package = (row.0.clone(), row.1.clone());
-        let is_newer = latest.get(&package).is_none_or(|current| version_parts(&row.2) > version_parts(&current.2));
+        let is_newer = latest
+            .get(&package)
+            .is_none_or(|current| version_parts(&row.2) > version_parts(&current.2));
         if is_newer {
             latest.insert(package, row);
         }
@@ -80,30 +90,55 @@ pub async fn list_templates(State(state): State<AppState>, ActingAccount(account
     let mut templates: Vec<Template> = latest
         .into_values()
         .filter_map(|(namespace, name, version, created_at, manifest)| {
-            template_from(&PackageImport::new(&namespace, &name, &version), &manifest?, &created_at)
+            template_from(
+                &PackageImport::new(&namespace, &name, &version),
+                &manifest?,
+                &created_at,
+            )
         })
         .collect();
-    templates.sort_by(|left, right| (&left.name, &left.namespace).cmp(&(&right.name, &right.namespace)));
+    templates
+        .sort_by(|left, right| (&left.name, &left.namespace).cmp(&(&right.name, &right.namespace)));
     Ok(Json(templates))
 }
 
-pub async fn find(state: &AppState, account_id: &str, package: &PackageImport) -> Result<Template, ApiError> {
-    let version_id = visible_version_id(state, account_id, package).await.ok_or_else(not_found)?;
-    let (manifest, created_at) = sqlx::query_as::<_, (Option<Vec<u8>>, String)>(sql("SELECT manifest, created_at FROM package_versions WHERE id = $1"))
-        .bind(&version_id)
-        .fetch_one(&state.db)
+pub async fn find(
+    state: &AppState,
+    account_id: &str,
+    package: &PackageImport,
+) -> Result<Template, ApiError> {
+    let version_id = visible_version_id(state, account_id, package)
         .await
-        .map_err(internal_error)?;
+        .ok_or_else(not_found)?;
+    let (manifest, created_at) = sqlx::query_as::<_, (Option<Vec<u8>>, String)>(sql(
+        "SELECT manifest, created_at FROM package_versions WHERE id = $1",
+    ))
+    .bind(&version_id)
+    .fetch_one(&state.db)
+    .await
+    .map_err(internal_error)?;
     template_from(package, &manifest.unwrap_or_default(), &created_at).ok_or_else(not_found)
 }
 
-pub async fn template_files(state: &AppState, account_id: &str, package: &PackageImport, template: &Template) -> Result<Vec<TemplateFile>, ApiError> {
+pub async fn template_files(
+    state: &AppState,
+    account_id: &str,
+    package: &PackageImport,
+    template: &Template,
+) -> Result<Vec<TemplateFile>, ApiError> {
     check_layout(template)?;
     let folder = format!("{}/", clean_path(&template.template_path));
-    let package_files = load_version(state, account_id, package).await.ok_or_else(not_found)?;
+    let package_files = load_version(state, account_id, package)
+        .await
+        .ok_or_else(not_found)?;
     let mut files: Vec<TemplateFile> = package_files
         .into_iter()
-        .filter_map(|(path, data)| path.strip_prefix(&folder).map(|path| TemplateFile { path: path.to_string(), data }))
+        .filter_map(|(path, data)| {
+            path.strip_prefix(&folder).map(|path| TemplateFile {
+                path: path.to_string(),
+                data,
+            })
+        })
         .collect();
     files.sort_by(|left, right| left.path.cmp(&right.path));
     check_limits(&files)?;
@@ -117,19 +152,30 @@ pub async fn thumbnail(
     ActingAccount(account_id): ActingAccount,
 ) -> Result<Response, ApiError> {
     let package = PackageImport::new(&namespace, &name, &version);
-    let path = find(&state, &account_id, &package).await?.thumbnail_path.ok_or_else(not_found)?;
+    let path = find(&state, &account_id, &package)
+        .await?
+        .thumbnail_path
+        .ok_or_else(not_found)?;
     let mime_type = mime_type(&path);
     if !mime_type.starts_with("image/") {
         return Err(not_found());
     }
 
-    let version_id = visible_version_id(&state, &account_id, &package).await.ok_or_else(not_found)?;
-    let (data,) = sqlx::query_as::<_, (Vec<u8>,)>(sql("SELECT data FROM package_files WHERE version_id = $1 AND path = $2"))
-        .bind(&version_id)
-        .bind(clean_path(&path))
-        .fetch_optional(&state.db)
+    let version_id = visible_version_id(&state, &account_id, &package)
         .await
-        .map_err(internal_error)?
         .ok_or_else(not_found)?;
-    Ok(([(header::CACHE_CONTROL, "private, max-age=3600")], crate::security::user_content::response(mime_type, data)).into_response())
+    let (data,) = sqlx::query_as::<_, (Vec<u8>,)>(sql(
+        "SELECT data FROM package_files WHERE version_id = $1 AND path = $2",
+    ))
+    .bind(&version_id)
+    .bind(clean_path(&path))
+    .fetch_optional(&state.db)
+    .await
+    .map_err(internal_error)?
+    .ok_or_else(not_found)?;
+    Ok((
+        [(header::CACHE_CONTROL, "private, max-age=3600")],
+        crate::security::user_content::response(mime_type, data),
+    )
+        .into_response())
 }

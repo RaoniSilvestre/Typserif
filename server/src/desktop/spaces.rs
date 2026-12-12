@@ -1,5 +1,5 @@
 use super::*;
-use crate::teams::handlers::{internal_error, user_teams, TeamSummary};
+use crate::teams::handlers::{TeamSummary, internal_error, user_teams};
 
 const SPACE_HEADER: &str = "x-workspace";
 
@@ -11,20 +11,33 @@ fn requested_team(headers: &HeaderMap) -> Option<String> {
         .filter(|value| !value.is_empty() && value != "personal")
 }
 
-async fn space_account(state: &AppState, headers: &HeaderMap, writing: bool) -> Result<String, DesktopError> {
+async fn space_account(
+    state: &AppState,
+    headers: &HeaderMap,
+    writing: bool,
+) -> Result<String, DesktopError> {
     let user_id = authenticate(state, headers).await?;
     let Some(team_id) = requested_team(headers) else {
         return Ok(user_id);
     };
 
     if !crate::teams::policy::load_policy(state).await.enabled {
-        return Err((StatusCode::FORBIDDEN, "Team spaces are turned off on this server".to_string()));
+        return Err((
+            StatusCode::FORBIDDEN,
+            "Team spaces are turned off on this server".to_string(),
+        ));
     }
     let role = crate::teams::membership(state, &team_id, &user_id)
         .await
-        .ok_or((StatusCode::FORBIDDEN, "You are not a member of this team".to_string()))?;
+        .ok_or((
+            StatusCode::FORBIDDEN,
+            "You are not a member of this team".to_string(),
+        ))?;
     if writing && !role.can_change_content() {
-        return Err((StatusCode::FORBIDDEN, "Viewers cannot change team content".to_string()));
+        return Err((
+            StatusCode::FORBIDDEN,
+            "Viewers cannot change team content".to_string(),
+        ));
     }
     Ok(team_id)
 }
@@ -42,5 +55,7 @@ pub async fn list_spaces(
     headers: HeaderMap,
 ) -> Result<Json<Vec<TeamSummary>>, DesktopError> {
     let user_id = authenticate(&state, &headers).await?;
-    Ok(Json(user_teams(&state, &user_id).await.map_err(internal_error)?))
+    Ok(Json(
+        user_teams(&state, &user_id).await.map_err(internal_error)?,
+    ))
 }

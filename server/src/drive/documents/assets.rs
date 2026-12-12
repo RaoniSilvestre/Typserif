@@ -1,22 +1,22 @@
 use std::collections::{BTreeSet, HashMap};
 
 use axum::{
+    Json,
     extract::{Multipart, Path, State},
     http::StatusCode,
     response::Response,
-    Json,
 };
 use axum_extra::extract::cookie::SignedCookieJar;
 use serde::Serialize;
 use uuid::Uuid;
 
-use crate::{
-    sharing::access::{self, forbidden, AccessRole},
-    drive::models::{Document, File},
-    drive::documents::saved_text,
-    AppState,
-};
 use crate::db::sql;
+use crate::{
+    AppState,
+    drive::documents::saved_text,
+    drive::models::{Document, File},
+    sharing::access::{self, AccessRole, forbidden},
+};
 
 type ApiError = (StatusCode, String);
 
@@ -34,7 +34,17 @@ struct FileEntry {
 
 type ReadableFile = (FileEntry, Option<Vec<u8>>);
 
-type FileEntryRow = (String, String, Option<String>, Option<String>, String, String, String, i64, i64);
+type FileEntryRow = (
+    String,
+    String,
+    Option<String>,
+    Option<String>,
+    String,
+    String,
+    String,
+    i64,
+    i64,
+);
 
 fn internal_error(error: sqlx::Error) -> ApiError {
     crate::http::server_errors::hidden(error)
@@ -57,8 +67,14 @@ fn session_user(jar: &SignedCookieJar) -> Option<String> {
     jar.get("session_user_id").map(|c| c.value().to_string())
 }
 
-async fn document_with_role(state: &AppState, document_id: &str, user_id: &Option<String>) -> Result<(Document, AccessRole), ApiError> {
-    access::document_role(state, document_id, user_id).await.ok_or_else(forbidden)
+async fn document_with_role(
+    state: &AppState,
+    document_id: &str,
+    user_id: &Option<String>,
+) -> Result<(Document, AccessRole), ApiError> {
+    access::document_role(state, document_id, user_id)
+        .await
+        .ok_or_else(forbidden)
 }
 
 async fn file_entries(state: &AppState, document: &Document) -> Result<Vec<FileEntry>, ApiError> {
@@ -77,8 +93,8 @@ async fn file_entries(state: &AppState, document: &Document) -> Result<Vec<FileE
 
     Ok(rows
         .into_iter()
-        .map(|(id, owner_id, document_id, folder_id, name, mime_type, created_at, size_bytes, linked)| FileEntry {
-            file: File {
+        .map(
+            |(
                 id,
                 owner_id,
                 document_id,
@@ -86,21 +102,35 @@ async fn file_entries(state: &AppState, document: &Document) -> Result<Vec<FileE
                 name,
                 mime_type,
                 created_at,
-                size_bytes: Some(size_bytes),
-                updated_at: None,
+                size_bytes,
+                linked,
+            )| FileEntry {
+                file: File {
+                    id,
+                    owner_id,
+                    document_id,
+                    folder_id,
+                    name,
+                    mime_type,
+                    created_at,
+                    size_bytes: Some(size_bytes),
+                    updated_at: None,
+                },
+                linked_to_document: linked != 0,
             },
-            linked_to_document: linked != 0,
-        })
+        )
         .collect())
 }
 
 async fn file_data(state: &AppState, file_id: &str) -> Result<Vec<u8>, ApiError> {
-    let (data, storage_key) = sqlx::query_as::<_, (Vec<u8>, Option<String>)>(sql("SELECT data, storage_key FROM files WHERE id = $1"))
-        .bind(file_id)
-        .fetch_optional(&state.db)
-        .await
-        .map_err(internal_error)?
-        .ok_or_else(not_found)?;
+    let (data, storage_key) = sqlx::query_as::<_, (Vec<u8>, Option<String>)>(sql(
+        "SELECT data, storage_key FROM files WHERE id = $1",
+    ))
+    .bind(file_id)
+    .fetch_optional(&state.db)
+    .await
+    .map_err(internal_error)?
+    .ok_or_else(not_found)?;
     state.file_storage.load(data, storage_key).await
 }
 
@@ -110,7 +140,9 @@ async fn is_real_font(state: &AppState, entry: &FileEntry, loaded_data: &Option<
     }
     match loaded_data {
         Some(data) => crate::compile::fonts::is_font_data(data),
-        None => file_data(state, &entry.file.id).await.is_ok_and(|data| crate::compile::fonts::is_font_data(&data)),
+        None => file_data(state, &entry.file.id)
+            .await
+            .is_ok_and(|data| crate::compile::fonts::is_font_data(&data)),
     }
 }
 
@@ -131,7 +163,14 @@ async fn readable_files(
         let in_shared_folder = match &entry.file.folder_id {
             Some(folder_id) if user_id.is_some() => {
                 if !readable_folders.contains_key(folder_id) {
-                    let allowed = access::inherited_role(state, &Some(folder_id.clone()), &entry.file.owner_id, user_id).await.is_some();
+                    let allowed = access::inherited_role(
+                        state,
+                        &Some(folder_id.clone()),
+                        &entry.file.owner_id,
+                        user_id,
+                    )
+                    .await
+                    .is_some();
                     readable_folders.insert(folder_id.clone(), allowed);
                 }
                 readable_folders[folder_id]
@@ -162,7 +201,9 @@ async fn with_data(state: &AppState, files: Vec<ReadableFile>) -> Vec<(File, Vec
     files
         .into_iter()
         .map(|(entry, loaded_data)| {
-            let data = loaded_data.or_else(|| stored.remove(&entry.file.id)).unwrap_or_default();
+            let data = loaded_data
+                .or_else(|| stored.remove(&entry.file.id))
+                .unwrap_or_default();
             (entry.file, data)
         })
         .collect()
@@ -176,9 +217,17 @@ pub async fn compile_files(
 ) -> HashMap<String, Vec<u8>> {
     let mut collected = HashMap::new();
     crate::fonts::add_library_fonts(state, &document.owner_id, &mut collected).await;
-    let source = crate::drive::documents::versions::current_text(state, &document.id).await.unwrap_or_default();
+    let source = crate::drive::documents::versions::current_text(state, &document.id)
+        .await
+        .unwrap_or_default();
     let reader = crate::drive::drawing_images::reader_for(&document.owner_id, role, user_id);
-    let drawings = crate::drive::drawing_images::compile_images(state, &document.owner_id, &[source.as_str()], reader.as_deref()).await;
+    let drawings = crate::drive::drawing_images::compile_images(
+        state,
+        &document.owner_id,
+        &[source.as_str()],
+        reader.as_deref(),
+    )
+    .await;
     let Ok(files) = readable_files(state, document, role, user_id).await else {
         collected.extend(drawings);
         return collected;
@@ -188,8 +237,16 @@ pub async fn compile_files(
         .filter(|(entry, _)| entry.linked_to_document)
         .map(|(entry, _)| entry.file.id.clone())
         .collect();
-    let (linked, others): (Vec<_>, Vec<_>) = with_data(state, files).await.into_iter().partition(|(file, _)| linked_ids.contains(&file.id));
-    collected.extend(others.into_iter().chain(linked).map(|(file, data)| (file.name, data)));
+    let (linked, others): (Vec<_>, Vec<_>) = with_data(state, files)
+        .await
+        .into_iter()
+        .partition(|(file, _)| linked_ids.contains(&file.id));
+    collected.extend(
+        others
+            .into_iter()
+            .chain(linked)
+            .map(|(file, data)| (file.name, data)),
+    );
     collected.extend(drawings);
     collected
 }
@@ -205,12 +262,18 @@ pub async fn list_assets(
 
     let mut linked = Vec::new();
     for (entry, loaded_data) in readable_files(&state, &document, role, &user_id).await? {
-        let visible = entry.linked_to_document || is_font_name(&entry.file.name) || is_referenced(&source, &entry.file.name);
+        let visible = entry.linked_to_document
+            || is_font_name(&entry.file.name)
+            || is_referenced(&source, &entry.file.name);
         if !visible {
             continue;
         }
-        let shared_with_collaborators = entry.linked_to_document || is_real_font(&state, &entry, &loaded_data).await;
-        linked.push(LinkedFile { file: entry.file, shared_with_collaborators });
+        let shared_with_collaborators =
+            entry.linked_to_document || is_real_font(&state, &entry, &loaded_data).await;
+        linked.push(LinkedFile {
+            file: entry.file,
+            shared_with_collaborators,
+        });
     }
 
     Ok(Json(linked))
@@ -233,23 +296,33 @@ pub async fn get_asset_data(
         Some(data) => data,
         None => file_data(&state, &entry.file.id).await?,
     };
-    Ok(crate::security::user_content::response(&entry.file.mime_type, data))
+    Ok(crate::security::user_content::response(
+        &entry.file.mime_type,
+        data,
+    ))
 }
 
-async fn require_document_owner(state: &AppState, document_id: &str, jar: &SignedCookieJar) -> Result<Document, ApiError> {
+async fn require_document_owner(
+    state: &AppState,
+    document_id: &str,
+    jar: &SignedCookieJar,
+) -> Result<Document, ApiError> {
     let user_id = session_user(jar);
     let (document, role) = document_with_role(state, document_id, &user_id).await?;
     if role != AccessRole::Owner {
-        return Err((StatusCode::FORBIDDEN, "Only the document owner can share files with collaborators".to_string()));
+        return Err((
+            StatusCode::FORBIDDEN,
+            "Only the document owner can share files with collaborators".to_string(),
+        ));
     }
     Ok(document)
 }
 
 async fn link_file(state: &AppState, document_id: &str, file_id: &str) -> Result<(), ApiError> {
-    sqlx::query(
-        sql("INSERT INTO document_shared_files (document_id, file_id) VALUES ($1, $2) \
-         ON CONFLICT (document_id, file_id) DO NOTHING")
-    )
+    sqlx::query(sql(
+        "INSERT INTO document_shared_files (document_id, file_id) VALUES ($1, $2) \
+         ON CONFLICT (document_id, file_id) DO NOTHING",
+    ))
     .bind(document_id)
     .bind(file_id)
     .execute(&state.db)
@@ -265,12 +338,14 @@ pub async fn attach_asset(
 ) -> Result<StatusCode, ApiError> {
     let document = require_document_owner(&state, &document_id, &jar).await?;
 
-    let owned_file = sqlx::query_as::<_, (String,)>(sql("SELECT id FROM files WHERE id = $1 AND owner_id = $2 AND deleted_at IS NULL"))
-        .bind(&file_id)
-        .bind(&document.owner_id)
-        .fetch_optional(&state.db)
-        .await
-        .map_err(internal_error)?;
+    let owned_file = sqlx::query_as::<_, (String,)>(sql(
+        "SELECT id FROM files WHERE id = $1 AND owner_id = $2 AND deleted_at IS NULL",
+    ))
+    .bind(&file_id)
+    .bind(&document.owner_id)
+    .fetch_optional(&state.db)
+    .await
+    .map_err(internal_error)?;
     if owned_file.is_none() {
         return Err(not_found());
     }
@@ -317,17 +392,35 @@ pub async fn upload_asset(
     let mut uploaded_filename = String::new();
     let mut uploaded_id = String::new();
 
-    if let Some(field) = multipart.next_field().await.map_err(|e| (StatusCode::BAD_REQUEST, e.to_string()))? {
+    if let Some(field) = multipart
+        .next_field()
+        .await
+        .map_err(|e| (StatusCode::BAD_REQUEST, e.to_string()))?
+    {
         let file_name = field.file_name().unwrap_or("unnamed").to_string();
-        let content_type = field.content_type().unwrap_or("application/octet-stream").to_string();
-        let data = field.bytes().await.map_err(|e| (StatusCode::BAD_REQUEST, e.to_string()))?.to_vec();
+        let content_type = field
+            .content_type()
+            .unwrap_or("application/octet-stream")
+            .to_string();
+        let data = field
+            .bytes()
+            .await
+            .map_err(|e| (StatusCode::BAD_REQUEST, e.to_string()))?
+            .to_vec();
         crate::integrations::virus_scan::check(&data, &file_name).await?;
 
         if crate::fonts::is_font_name(&file_name) {
             if let Some(font) = crate::fonts::intake::read_font(&file_name, data.clone()) {
                 let scope = crate::fonts::FontScope::Account(document.owner_id.clone());
                 let uploader = user_id.clone().unwrap_or_default();
-                let added = crate::fonts::library::add_fonts(&state, &scope, &uploader, "upload", vec![font]).await?;
+                let added = crate::fonts::library::add_fonts(
+                    &state,
+                    &scope,
+                    &uploader,
+                    "upload",
+                    vec![font],
+                )
+                .await?;
                 return Ok(Json(serde_json::json!({
                     "filename": file_name,
                     "font_family": added.into_iter().next(),
@@ -336,7 +429,8 @@ pub async fn upload_asset(
             }
         }
 
-        crate::accounts::storage::ensure_room(&state, &document.owner_id, data.len() as i64).await?;
+        crate::accounts::storage::ensure_room(&state, &document.owner_id, data.len() as i64)
+            .await?;
 
         let stored = state.file_storage.store(data).await?;
         uploaded_id = Uuid::new_v4().to_string();
@@ -378,7 +472,11 @@ pub async fn list_fonts(
         .filter(|(entry, _)| is_font_name(&entry.file.name))
         .collect();
 
-    let mut families: BTreeSet<String> = crate::fonts::available_families(&state, &document.owner_id).await.into_iter().collect();
+    let mut families: BTreeSet<String> =
+        crate::fonts::available_families(&state, &document.owner_id)
+            .await
+            .into_iter()
+            .collect();
     for (_, data) in with_data(&state, font_files).await {
         for font in typst::text::Font::iter(typst::foundations::Bytes::new(data)) {
             families.insert(font.info().family.clone());

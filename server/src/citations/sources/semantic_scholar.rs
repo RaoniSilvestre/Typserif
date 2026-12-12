@@ -1,13 +1,18 @@
-use serde_json::{json, Map, Value};
+use serde_json::{Map, Value, json};
 
-use super::{arxiv_doi, doi, get_json, mark_arxiv, not_found, JsonRequest};
+use super::{JsonRequest, arxiv_doi, doi, get_json, mark_arxiv, not_found};
 use crate::citations::ApiError;
 
-const FIELDS: &str = "title,authors,year,venue,journal,externalIds,publicationDate,url,publicationTypes";
+const FIELDS: &str =
+    "title,authors,year,venue,journal,externalIds,publicationDate,url,publicationTypes";
 const API_KEY_VARIABLE: &str = "SEMANTIC_SCHOLAR_API_KEY";
 
 fn text<'a>(value: &'a Value, field: &str) -> Option<&'a str> {
-    value.get(field).and_then(Value::as_str).map(str::trim).filter(|text| !text.is_empty())
+    value
+        .get(field)
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
 }
 
 fn csl_type(paper: &Value) -> &'static str {
@@ -38,7 +43,10 @@ fn person(name: &str) -> Value {
 
 fn issued(paper: &Value) -> Option<Value> {
     let parts: Vec<i64> = match text(paper, "publicationDate") {
-        Some(date) => date.split('-').filter_map(|part| part.parse().ok()).collect(),
+        Some(date) => date
+            .split('-')
+            .filter_map(|part| part.parse().ok())
+            .collect(),
         None => vec![paper.get("year")?.as_i64()?],
     };
     (!parts.is_empty()).then(|| json!({ "date-parts": [parts] }))
@@ -53,7 +61,12 @@ fn to_csl(paper: &Value) -> Value {
     let authors: Vec<Value> = paper
         .get("authors")
         .and_then(Value::as_array)
-        .map(|list| list.iter().filter_map(|author| text(author, "name")).map(person).collect())
+        .map(|list| {
+            list.iter()
+                .filter_map(|author| text(author, "name"))
+                .map(person)
+                .collect()
+        })
         .unwrap_or_default();
     if !authors.is_empty() {
         item.insert("author".into(), Value::Array(authors));
@@ -86,7 +99,10 @@ pub async fn fetch(id: &str) -> Result<Value, ApiError> {
         "application/json",
         "Semantic Scholar",
     );
-    request.api_key = std::env::var(API_KEY_VARIABLE).ok().filter(|key| !key.is_empty()).map(|key| ("x-api-key", key));
+    request.api_key = std::env::var(API_KEY_VARIABLE)
+        .ok()
+        .filter(|key| !key.is_empty())
+        .map(|key| ("x-api-key", key));
     let paper = get_json(request).await?.ok_or_else(not_found)?;
     let external_ids = paper.get("externalIds").cloned().unwrap_or(Value::Null);
 

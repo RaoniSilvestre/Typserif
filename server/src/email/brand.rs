@@ -1,5 +1,5 @@
 use super::appearance::{self, EmailAppearance, EmailMode};
-use super::palette::{EmailPalettes, DEFAULT_THEME};
+use super::palette::{DEFAULT_THEME, EmailPalettes};
 use crate::AppState;
 
 pub struct EmailBrand {
@@ -10,7 +10,11 @@ pub struct EmailBrand {
 }
 
 fn is_hex_color(value: &str) -> bool {
-    value.len() == 7 && value.starts_with('#') && value[1..].chars().all(|character| character.is_ascii_hexdigit())
+    value.len() == 7
+        && value.starts_with('#')
+        && value[1..]
+            .chars()
+            .all(|character| character.is_ascii_hexdigit())
 }
 
 pub async fn load(state: &AppState) -> EmailBrand {
@@ -30,8 +34,16 @@ pub async fn load_with(state: &AppState, appearance: &EmailAppearance) -> EmailB
         theme_palettes
     };
     let logo_url = match crate::admin::branding::logo_updated_at(state).await {
-        Some(updated_at) => crate::http::site_url::link(&format!("/api/branding/logo?v={}", updated_at.replace(' ', "T"))),
+        Some(updated_at) => crate::http::site_url::link(&format!(
+            "/api/branding/logo?v={}",
+            updated_at.replace(' ', "T")
+        )),
         None => None,
     };
-    EmailBrand { site_name: settings.site_name, logo_url, palettes, mode: appearance.mode }
+    EmailBrand {
+        site_name: settings.site_name,
+        logo_url,
+        palettes,
+        mode: appearance.mode,
+    }
 }

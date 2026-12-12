@@ -64,7 +64,12 @@ fn is_safe_segment(value: &str) -> bool {
 }
 
 pub fn library_prefix(library_id: &str) -> Result<String, ApiError> {
-    let invalid = || (StatusCode::BAD_REQUEST, "Unknown Zotero library".to_string());
+    let invalid = || {
+        (
+            StatusCode::BAD_REQUEST,
+            "Unknown Zotero library".to_string(),
+        )
+    };
     let (kind, id) = library_id.split_once(':').ok_or_else(invalid)?;
     if !is_safe_segment(id) {
         return Err(invalid());
@@ -80,7 +85,10 @@ pub fn check_collection_key(key: &str) -> Result<(), ApiError> {
     if is_safe_segment(key) {
         Ok(())
     } else {
-        Err((StatusCode::BAD_REQUEST, "Unknown Zotero collection".to_string()))
+        Err((
+            StatusCode::BAD_REQUEST,
+            "Unknown Zotero collection".to_string(),
+        ))
     }
 }
 
@@ -94,14 +102,35 @@ async fn get(path: String, api_key: String) -> Result<Page, ApiError> {
             .call();
         let response = match response {
             Ok(response) => response,
-            Err(ureq::Error::Status(403, _)) => return Err((StatusCode::FORBIDDEN, "Zotero refused the API key. Reconnect Zotero in your settings.".to_string())),
-            Err(ureq::Error::Status(404, _)) => return Err((StatusCode::NOT_FOUND, "That Zotero library or collection no longer exists".to_string())),
-            Err(ureq::Error::Status(429, _)) => return Err((StatusCode::TOO_MANY_REQUESTS, "Zotero is rate limiting requests. Try again in a minute.".to_string())),
-            Err(ureq::Error::Status(code, _)) => return Err(bad_gateway(&format!("Zotero answered with status {code}"))),
+            Err(ureq::Error::Status(403, _)) => {
+                return Err((
+                    StatusCode::FORBIDDEN,
+                    "Zotero refused the API key. Reconnect Zotero in your settings.".to_string(),
+                ));
+            }
+            Err(ureq::Error::Status(404, _)) => {
+                return Err((
+                    StatusCode::NOT_FOUND,
+                    "That Zotero library or collection no longer exists".to_string(),
+                ));
+            }
+            Err(ureq::Error::Status(429, _)) => {
+                return Err((
+                    StatusCode::TOO_MANY_REQUESTS,
+                    "Zotero is rate limiting requests. Try again in a minute.".to_string(),
+                ));
+            }
+            Err(ureq::Error::Status(code, _)) => {
+                return Err(bad_gateway(&format!("Zotero answered with status {code}")));
+            }
             Err(_) => return Err(bad_gateway("Could not reach Zotero")),
         };
-        let total = response.header("Total-Results").and_then(|value| value.parse().ok());
-        let body = response.into_json::<Value>().map_err(|_| bad_gateway("Zotero sent an unreadable answer"))?;
+        let total = response
+            .header("Total-Results")
+            .and_then(|value| value.parse().ok());
+        let body = response
+            .into_json::<Value>()
+            .map_err(|_| bad_gateway("Zotero sent an unreadable answer"))?;
         Ok(Page { body, total })
     })
     .await
@@ -110,15 +139,33 @@ async fn get(path: String, api_key: String) -> Result<Page, ApiError> {
 
 pub async fn key_info(api_key: &str) -> Result<KeyInfo, ApiError> {
     if !is_safe_segment(api_key) {
-        return Err((StatusCode::BAD_REQUEST, "That does not look like a Zotero API key".to_string()));
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "That does not look like a Zotero API key".to_string(),
+        ));
     }
-    let page = get(format!("keys/{api_key}"), api_key.to_string()).await.map_err(|(status, message)| match status {
-        StatusCode::FORBIDDEN | StatusCode::NOT_FOUND => (StatusCode::BAD_REQUEST, "Zotero does not recognise that API key".to_string()),
-        _ => (status, message),
-    })?;
-    let user_id = page.body.get("userID").map(|id| id.to_string().trim_matches('"').to_string()).filter(|id| is_safe_segment(id));
-    let username = page.body.get("username").and_then(Value::as_str).unwrap_or_default().to_string();
-    let user_id = user_id.ok_or_else(|| bad_gateway("Zotero did not say which account the key belongs to"))?;
+    let page = get(format!("keys/{api_key}"), api_key.to_string())
+        .await
+        .map_err(|(status, message)| match status {
+            StatusCode::FORBIDDEN | StatusCode::NOT_FOUND => (
+                StatusCode::BAD_REQUEST,
+                "Zotero does not recognise that API key".to_string(),
+            ),
+            _ => (status, message),
+        })?;
+    let user_id = page
+        .body
+        .get("userID")
+        .map(|id| id.to_string().trim_matches('"').to_string())
+        .filter(|id| is_safe_segment(id));
+    let username = page
+        .body
+        .get("username")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
+    let user_id = user_id
+        .ok_or_else(|| bad_gateway("Zotero did not say which account the key belongs to"))?;
     Ok(KeyInfo { user_id, username })
 }
 
@@ -127,7 +174,11 @@ async fn all_pages(path: &str, query: &str, api_key: &str) -> Result<Vec<Value>,
     let mut start = 0;
     loop {
         let separator = if query.is_empty() { "" } else { "&" };
-        let page = get(format!("{path}?{query}{separator}limit={PAGE_SIZE}&start={start}"), api_key.to_string()).await?;
+        let page = get(
+            format!("{path}?{query}{separator}limit={PAGE_SIZE}&start={start}"),
+            api_key.to_string(),
+        )
+        .await?;
         let entries = page.body.as_array().cloned().unwrap_or_default();
         let fetched = entries.len();
         results.extend(entries);
@@ -137,20 +188,42 @@ async fn all_pages(path: &str, query: &str, api_key: &str) -> Result<Vec<Value>,
             break;
         }
         if start >= MAX_ITEMS {
-            return Err((StatusCode::PAYLOAD_TOO_LARGE, format!("Only libraries with up to {MAX_ITEMS} items can be synced. Pick a collection instead.")));
+            return Err((
+                StatusCode::PAYLOAD_TOO_LARGE,
+                format!(
+                    "Only libraries with up to {MAX_ITEMS} items can be synced. Pick a collection instead."
+                ),
+            ));
         }
     }
     Ok(results)
 }
 
-pub async fn libraries(user_id: &str, username: &str, api_key: &str) -> Result<Vec<Library>, ApiError> {
-    let mut libraries = vec![Library { id: format!("user:{user_id}"), name: format!("My Library ({username})") }];
+pub async fn libraries(
+    user_id: &str,
+    username: &str,
+    api_key: &str,
+) -> Result<Vec<Library>, ApiError> {
+    let mut libraries = vec![Library {
+        id: format!("user:{user_id}"),
+        name: format!("My Library ({username})"),
+    }];
     let groups = all_pages(&format!("users/{user_id}/groups"), "", api_key).await?;
     for group in groups {
-        let id = group.get("id").map(|id| id.to_string().trim_matches('"').to_string()).unwrap_or_default();
-        let name = group.pointer("/data/name").and_then(Value::as_str).unwrap_or("Group").to_string();
+        let id = group
+            .get("id")
+            .map(|id| id.to_string().trim_matches('"').to_string())
+            .unwrap_or_default();
+        let name = group
+            .pointer("/data/name")
+            .and_then(Value::as_str)
+            .unwrap_or("Group")
+            .to_string();
         if is_safe_segment(&id) {
-            libraries.push(Library { id: format!("group:{id}"), name });
+            libraries.push(Library {
+                id: format!("group:{id}"),
+                name,
+            });
         }
     }
     Ok(libraries)
@@ -163,16 +236,31 @@ pub async fn collections(library_id: &str, api_key: &str) -> Result<Vec<Collecti
         .into_iter()
         .filter_map(|entry| {
             let key = entry.get("key").and_then(Value::as_str)?.to_string();
-            let name = entry.pointer("/data/name").and_then(Value::as_str).unwrap_or("Untitled").to_string();
-            let parent_key = entry.pointer("/data/parentCollection").and_then(Value::as_str).map(str::to_string);
-            Some(Collection { key, name, parent_key })
+            let name = entry
+                .pointer("/data/name")
+                .and_then(Value::as_str)
+                .unwrap_or("Untitled")
+                .to_string();
+            let parent_key = entry
+                .pointer("/data/parentCollection")
+                .and_then(Value::as_str)
+                .map(str::to_string);
+            Some(Collection {
+                key,
+                name,
+                parent_key,
+            })
         })
         .collect();
     collections.sort_by_key(|collection| collection.name.to_lowercase());
     Ok(collections)
 }
 
-pub async fn items(library_id: &str, collection_key: Option<&str>, api_key: &str) -> Result<LibraryItems, ApiError> {
+pub async fn items(
+    library_id: &str,
+    collection_key: Option<&str>,
+    api_key: &str,
+) -> Result<LibraryItems, ApiError> {
     let prefix = library_prefix(library_id)?;
     let path = match collection_key {
         Some(key) => {
@@ -185,16 +273,26 @@ pub async fn items(library_id: &str, collection_key: Option<&str>, api_key: &str
     let entries: Vec<ZoteroItem> = entries
         .into_iter()
         .filter(|entry| {
-            let item_type = entry.pointer("/data/itemType").and_then(Value::as_str).unwrap_or_default();
+            let item_type = entry
+                .pointer("/data/itemType")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
             !SKIPPED_ITEM_TYPES.contains(&item_type)
         })
         .filter_map(|entry| {
             let mut csl = entry.get("csljson").cloned()?;
-            let citation_key = entry.pointer("/data/citationKey").and_then(Value::as_str).filter(|key| !key.is_empty());
+            let citation_key = entry
+                .pointer("/data/citationKey")
+                .and_then(Value::as_str)
+                .filter(|key| !key.is_empty());
             if let (Some(key), Some(object)) = (citation_key, csl.as_object_mut()) {
                 object.insert("citation-key".to_string(), Value::String(key.to_string()));
             }
-            let key = entry.get("key").and_then(Value::as_str).unwrap_or_default().to_string();
+            let key = entry
+                .get("key")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string();
             let version = entry.get("version").and_then(Value::as_i64).unwrap_or(0);
             Some(ZoteroItem { csl, key, version })
         })

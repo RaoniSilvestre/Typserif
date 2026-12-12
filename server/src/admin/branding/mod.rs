@@ -1,15 +1,15 @@
 mod logo;
 
+use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
-use axum::Json;
 use axum_extra::extract::cookie::SignedCookieJar;
 use serde::{Deserialize, Serialize};
 
+use crate::AppState;
 use crate::accounts::client_info::ClientInfo;
 use crate::admin::site_settings::{load_settings, save_settings};
 use crate::admin::users::require_admin;
-use crate::AppState;
 
 pub use logo::{dark_logo_updated_at, get_logo, logo_updated_at, remove_logo, upload_logo};
 
@@ -65,12 +65,19 @@ pub struct Branding {
 }
 
 fn is_hex_color(value: &str) -> bool {
-    value.len() == 7 && value.starts_with('#') && value[1..].chars().all(|character| character.is_ascii_hexdigit())
+    value.len() == 7
+        && value.starts_with('#')
+        && value[1..]
+            .chars()
+            .all(|character| character.is_ascii_hexdigit())
 }
 
 fn too_long(name: &str, value: &str, maximum: usize) -> Result<(), ApiError> {
     if value.chars().count() > maximum {
-        Err((StatusCode::BAD_REQUEST, format!("{name} must be {maximum} characters or fewer")))
+        Err((
+            StatusCode::BAD_REQUEST,
+            format!("{name} must be {maximum} characters or fewer"),
+        ))
     } else {
         Ok(())
     }
@@ -87,13 +94,23 @@ impl BrandingSettings {
         };
 
         if settings.site_name.is_empty() {
-            return Err((StatusCode::BAD_REQUEST, "Site name cannot be empty".to_string()));
+            return Err((
+                StatusCode::BAD_REQUEST,
+                "Site name cannot be empty".to_string(),
+            ));
         }
         too_long("Site name", &settings.site_name, MAX_SITE_NAME_LENGTH)?;
         too_long("Tagline", &settings.tagline, MAX_TAGLINE_LENGTH)?;
-        too_long("Sign-in message", &settings.login_message, MAX_LOGIN_MESSAGE_LENGTH)?;
+        too_long(
+            "Sign-in message",
+            &settings.login_message,
+            MAX_LOGIN_MESSAGE_LENGTH,
+        )?;
         if !settings.accent_color.is_empty() && !is_hex_color(&settings.accent_color) {
-            return Err((StatusCode::BAD_REQUEST, "Accent color must look like #1e66f5".to_string()));
+            return Err((
+                StatusCode::BAD_REQUEST,
+                "Accent color must look like #1e66f5".to_string(),
+            ));
         }
         Ok(settings)
     }
@@ -105,11 +122,17 @@ pub async fn load(state: &AppState) -> BrandingSettings {
     let text = |key: &str, fallback: String| settings.get(key).cloned().unwrap_or(fallback);
 
     BrandingSettings {
-        site_name: settings.get(SITE_NAME_KEY).filter(|name| *name != OLD_DEFAULT_SITE_NAME).cloned().unwrap_or(defaults.site_name),
+        site_name: settings
+            .get(SITE_NAME_KEY)
+            .filter(|name| *name != OLD_DEFAULT_SITE_NAME)
+            .cloned()
+            .unwrap_or(defaults.site_name),
         tagline: text(TAGLINE_KEY, defaults.tagline),
         accent_color: text(ACCENT_COLOR_KEY, defaults.accent_color),
         login_message: text(LOGIN_MESSAGE_KEY, defaults.login_message),
-        logo_background: settings.get(LOGO_BACKGROUND_KEY).map_or(defaults.logo_background, |value| value != "false"),
+        logo_background: settings
+            .get(LOGO_BACKGROUND_KEY)
+            .map_or(defaults.logo_background, |value| value != "false"),
     }
 }
 
@@ -117,8 +140,15 @@ async fn current_branding(state: &AppState) -> Branding {
     let settings = load(state).await;
     let logo_updated_at = logo::logo_updated_at(state).await;
     let dark_logo_updated_at = logo::dark_logo_updated_at(state).await;
-    let customized = settings != BrandingSettings::default() || logo_updated_at.is_some() || dark_logo_updated_at.is_some();
-    Branding { settings, logo_updated_at, dark_logo_updated_at, customized }
+    let customized = settings != BrandingSettings::default()
+        || logo_updated_at.is_some()
+        || dark_logo_updated_at.is_some();
+    Branding {
+        settings,
+        logo_updated_at,
+        dark_logo_updated_at,
+        customized,
+    }
 }
 
 pub async fn public_branding(State(state): State<AppState>) -> Json<Branding> {
@@ -145,9 +175,21 @@ pub async fn update_branding(
         .await
         .map_err(crate::http::server_errors::hidden)?;
 
-    let accent = if settings.accent_color.is_empty() { "theme" } else { settings.accent_color.as_str() };
+    let accent = if settings.accent_color.is_empty() {
+        "theme"
+    } else {
+        settings.accent_color.as_str()
+    };
     let details = format!("name \"{}\", accent {accent}", settings.site_name);
-    crate::admin::audit::record(&state, &admin_id, &client, "settings.branding", "", &details).await;
+    crate::admin::audit::record(
+        &state,
+        &admin_id,
+        &client,
+        "settings.branding",
+        "",
+        &details,
+    )
+    .await;
 
     Ok(Json(current_branding(&state).await))
 }

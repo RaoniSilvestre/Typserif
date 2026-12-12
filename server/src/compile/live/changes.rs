@@ -5,9 +5,9 @@ use tokio::sync::watch;
 use yrs::{Doc, Subscription};
 
 use super::LiveTarget;
+use crate::AppState;
 use crate::cluster::ClusterEvent;
 use crate::desktop::devices::DeviceEvent;
-use crate::AppState;
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub struct ChangeCounts {
@@ -15,16 +15,22 @@ pub struct ChangeCounts {
     pub files: u64,
 }
 
-static WATCHERS: LazyLock<Mutex<HashMap<LiveTarget, watch::Sender<ChangeCounts>>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+static WATCHERS: LazyLock<Mutex<HashMap<LiveTarget, watch::Sender<ChangeCounts>>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
 
 fn watchers() -> std::sync::MutexGuard<'static, HashMap<LiveTarget, watch::Sender<ChangeCounts>>> {
-    WATCHERS.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    WATCHERS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 pub fn subscribe(target: &LiveTarget) -> watch::Receiver<ChangeCounts> {
     let mut watchers = watchers();
     watchers.retain(|_, sender| sender.receiver_count() > 0);
-    watchers.entry(target.clone()).or_insert_with(|| watch::channel(ChangeCounts::default()).0).subscribe()
+    watchers
+        .entry(target.clone())
+        .or_insert_with(|| watch::channel(ChangeCounts::default()).0)
+        .subscribe()
 }
 
 fn bump(target: &LiveTarget, change: impl FnOnce(&mut ChangeCounts)) {
@@ -55,7 +61,11 @@ pub fn files_changed(state: &AppState, event: &DeviceEvent) {
         return;
     }
     notify_device_event(event);
-    state.cluster.publish_event(&ClusterEvent::PreviewFilesChanged { event: event.clone() });
+    state
+        .cluster
+        .publish_event(&ClusterEvent::PreviewFilesChanged {
+            event: event.clone(),
+        });
 }
 
 pub fn watch_room(doc: &Doc, room_id: &str) -> Option<Subscription> {

@@ -1,8 +1,8 @@
 use serde::Serialize;
 
+use crate::AppState;
 use crate::db::{sql, sql_owned};
 use crate::sharing::members::ShareKind;
-use crate::AppState;
 
 #[derive(Serialize)]
 pub struct Person {
@@ -33,7 +33,11 @@ pub async fn person(state: &AppState, account_id: &str) -> Option<Person> {
     let is_team = account_kind == "team";
     Some(Person {
         id: account_id.to_string(),
-        name: if is_team { team_name.unwrap_or(username) } else { username },
+        name: if is_team {
+            team_name.unwrap_or(username)
+        } else {
+            username
+        },
         email: if is_team { None } else { email },
         is_team,
     })
@@ -69,7 +73,11 @@ async fn team_members(state: &AppState, team_id: &str) -> Vec<AccessEntry> {
     .collect()
 }
 
-async fn direct_collaborators(state: &AppState, kind: ShareKind, item_id: &str) -> Vec<AccessEntry> {
+async fn direct_collaborators(
+    state: &AppState,
+    kind: ShareKind,
+    item_id: &str,
+) -> Vec<AccessEntry> {
     let statement = format!(
         "SELECT u.username, u.email, c.role FROM {} c INNER JOIN users u ON u.id = c.user_id \
          WHERE c.{} = $1 ORDER BY u.username ASC",
@@ -82,7 +90,13 @@ async fn direct_collaborators(state: &AppState, kind: ShareKind, item_id: &str) 
         .await
         .unwrap_or_default()
         .into_iter()
-        .map(|(name, email, role)| AccessEntry { name, email, role, source: "shared", via: None })
+        .map(|(name, email, role)| AccessEntry {
+            name,
+            email,
+            role,
+            source: "shared",
+            via: None,
+        })
         .collect()
 }
 

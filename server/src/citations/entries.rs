@@ -2,20 +2,20 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
+use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
-use axum::Json;
 use serde::{Deserialize, Serialize};
 
-use super::csl::CslItem;
-use super::format::{render_entry, BibliographyFormat};
-use super::identifiers::parse_identifier;
-use super::sources::fetch_csl;
-use super::policy::load_policy;
-use super::targets::{bibliography_files, clean_file_name, editable_target, read_text, write_text};
 use super::ApiError;
-use crate::accounts::signed_in::SignedInUser;
+use super::csl::CslItem;
+use super::format::{BibliographyFormat, render_entry};
+use super::identifiers::parse_identifier;
+use super::policy::load_policy;
+use super::sources::fetch_csl;
+use super::targets::{bibliography_files, clean_file_name, editable_target, read_text, write_text};
 use crate::AppState;
+use crate::accounts::signed_in::SignedInUser;
 
 const LOOKUPS_PER_MINUTE: u32 = 30;
 
@@ -50,18 +50,33 @@ pub struct AddedEntry {
 
 pub(super) fn check_rate(user_id: &str) -> Result<(), ApiError> {
     static WINDOWS: OnceLock<Mutex<HashMap<String, (u32, Instant)>>> = OnceLock::new();
-    let mut windows = WINDOWS.get_or_init(|| Mutex::new(HashMap::new())).lock().map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "Lookup limiter failed".to_string()))?;
+    let mut windows = WINDOWS
+        .get_or_init(|| Mutex::new(HashMap::new()))
+        .lock()
+        .map_err(|_| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Lookup limiter failed".to_string(),
+            )
+        })?;
     let now = Instant::now();
     windows.retain(|_, (_, started)| now.duration_since(*started) < Duration::from_secs(60));
     let window = windows.entry(user_id.to_string()).or_insert((0, now));
     if window.0 >= LOOKUPS_PER_MINUTE {
-        return Err((StatusCode::TOO_MANY_REQUESTS, "Too many lookups. Wait a minute and try again.".to_string()));
+        return Err((
+            StatusCode::TOO_MANY_REQUESTS,
+            "Too many lookups. Wait a minute and try again.".to_string(),
+        ));
     }
     window.0 += 1;
     Ok(())
 }
 
-pub(crate) async fn look_up(state: &AppState, user_id: &str, identifier: &str) -> Result<serde_json::Value, ApiError> {
+pub(crate) async fn look_up(
+    state: &AppState,
+    user_id: &str,
+    identifier: &str,
+) -> Result<serde_json::Value, ApiError> {
     load_policy(state).await.check_lookup()?;
     let identifier = parse_identifier(identifier)?;
     check_rate(user_id)?;
@@ -69,7 +84,9 @@ pub(crate) async fn look_up(state: &AppState, user_id: &str, identifier: &str) -
 }
 
 fn title_of(item: &serde_json::Value) -> String {
-    CslItem::new(item).text("title").unwrap_or_else(|| "Untitled".to_string())
+    CslItem::new(item)
+        .text("title")
+        .unwrap_or_else(|| "Untitled".to_string())
 }
 
 pub async fn lookup(
@@ -80,7 +97,12 @@ pub async fn lookup(
     let format = BibliographyFormat::parse(&payload.format)?;
     let item = look_up(&state, &user_id, &payload.identifier).await?;
     let rendered = render_entry(format, &item, &mut HashSet::new());
-    Ok(Json(LookupResult { key: rendered.key, title: title_of(&item), format: format.as_str(), entry: rendered.text }))
+    Ok(Json(LookupResult {
+        key: rendered.key,
+        title: title_of(&item),
+        format: format.as_str(),
+        entry: rendered.text,
+    }))
 }
 
 pub async fn list_files(
@@ -109,7 +131,11 @@ pub async fn add_entry(
     let rendered = render_entry(format, &item, &mut taken);
 
     let trimmed = current.trim_end();
-    let updated = if trimmed.is_empty() { rendered.text.clone() } else { format!("{trimmed}\n\n{}", rendered.text) };
+    let updated = if trimmed.is_empty() {
+        rendered.text.clone()
+    } else {
+        format!("{trimmed}\n\n{}", rendered.text)
+    };
     write_text(&state, &target, &file_name, &updated, &user_id).await?;
 
     Ok(Json(AddedEntry {

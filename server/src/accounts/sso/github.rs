@@ -32,7 +32,11 @@ fn primary_verified_email(emails: &Value) -> Option<String> {
         .map(str::to_string)
 }
 
-pub async fn exchange_code(provider: &ProviderConfig, redirect_uri: &str, code: &str) -> Result<ExternalProfile, String> {
+pub async fn exchange_code(
+    provider: &ProviderConfig,
+    redirect_uri: &str,
+    code: &str,
+) -> Result<ExternalProfile, String> {
     let form = vec![
         ("client_id".to_string(), provider.client_id.clone()),
         ("client_secret".to_string(), provider.client_secret.clone()),
@@ -45,7 +49,10 @@ pub async fn exchange_code(provider: &ProviderConfig, redirect_uri: &str, code: 
         .and_then(Value::as_str)
         .map(str::to_string)
         .ok_or_else(|| {
-            let reason = tokens.get("error_description").and_then(Value::as_str).unwrap_or("no access token was returned");
+            let reason = tokens
+                .get("error_description")
+                .and_then(Value::as_str)
+                .unwrap_or("no access token was returned");
             format!("GitHub sign-in failed: {reason}")
         })?;
 
@@ -55,7 +62,9 @@ pub async fn exchange_code(provider: &ProviderConfig, redirect_uri: &str, code: 
         .and_then(Value::as_i64)
         .map(|id| id.to_string())
         .ok_or("GitHub did not return a user id")?;
-    let emails = get_json(EMAILS_URL.to_string(), Some(access_token)).await.unwrap_or(Value::Null);
+    let emails = get_json(EMAILS_URL.to_string(), Some(access_token))
+        .await
+        .unwrap_or(Value::Null);
     let email = primary_verified_email(&emails);
 
     Ok(ExternalProfile {
@@ -63,7 +72,10 @@ pub async fn exchange_code(provider: &ProviderConfig, redirect_uri: &str, code: 
         email_verified: email.is_some(),
         can_match_existing_account: true,
         email,
-        preferred_username: user.get("login").and_then(Value::as_str).map(str::to_string),
+        preferred_username: user
+            .get("login")
+            .and_then(Value::as_str)
+            .map(str::to_string),
         display_name: user.get("name").and_then(Value::as_str).map(str::to_string),
     })
 }

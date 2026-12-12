@@ -27,40 +27,41 @@ pub async fn list_projects(
     .await
     .map_err(crate::http::server_errors::hidden)?;
 
-    let shared = sqlx::query_as::<_, (String, String, String, Option<String>, String, String)>(
-        sql("SELECT p.id, p.name, p.entrypoint, p.folder_id, p.updated_at, c.role FROM projects p \
+    let shared =
+        sqlx::query_as::<_, (String, String, String, Option<String>, String, String)>(sql(
+            "SELECT p.id, p.name, p.entrypoint, p.folder_id, p.updated_at, c.role FROM projects p \
          INNER JOIN project_collaborators c ON c.project_id = p.id AND c.user_id = $1 \
-         WHERE p.deleted_at IS NULL ORDER BY p.updated_at DESC"),
-    )
-    .bind(&user_id)
-    .fetch_all(&state.db)
-    .await
-    .map_err(crate::http::server_errors::hidden)?;
+         WHERE p.deleted_at IS NULL ORDER BY p.updated_at DESC",
+        ))
+        .bind(&user_id)
+        .fetch_all(&state.db)
+        .await
+        .map_err(crate::http::server_errors::hidden)?;
 
     let mut projects: Vec<ProjectSummary> = owned
         .into_iter()
-        .map(|(id, name, entrypoint, folder_id, updated_at)| ProjectSummary {
-            id,
-            name,
-            entrypoint,
-            folder_id,
-            role: "owner".to_string(),
-            updated_at,
-        })
-        .collect();
-
-    projects.extend(
-        shared
-            .into_iter()
-            .map(|(id, name, entrypoint, folder_id, updated_at, role)| ProjectSummary {
+        .map(
+            |(id, name, entrypoint, folder_id, updated_at)| ProjectSummary {
                 id,
                 name,
                 entrypoint,
                 folder_id,
-                role,
+                role: "owner".to_string(),
                 updated_at,
-            }),
-    );
+            },
+        )
+        .collect();
+
+    projects.extend(shared.into_iter().map(
+        |(id, name, entrypoint, folder_id, updated_at, role)| ProjectSummary {
+            id,
+            name,
+            entrypoint,
+            folder_id,
+            role,
+            updated_at,
+        },
+    ));
 
     Ok(Json(projects))
 }
@@ -131,10 +132,20 @@ pub async fn delete_project(
 
     let (_, role) = project_with_role(&state, &project_id, &user_id).await?;
     if role != AccessRole::Owner {
-        return Err((StatusCode::FORBIDDEN, "Only the owner can delete this project".to_string()));
+        return Err((
+            StatusCode::FORBIDDEN,
+            "Only the owner can delete this project".to_string(),
+        ));
     }
 
-    crate::trash::move_to_trash(&state, crate::trash::TrashKind::Project, &project_id, &user_id, &user_id).await?;
+    crate::trash::move_to_trash(
+        &state,
+        crate::trash::TrashKind::Project,
+        &project_id,
+        &user_id,
+        &user_id,
+    )
+    .await?;
     notify_devices(&state, &user_id, DeviceEvent::structure()).await;
 
     Ok(StatusCode::NO_CONTENT)
@@ -159,7 +170,9 @@ pub async fn move_project(
         owned_folder(&state, folder_id, &user_id).await?;
     }
 
-    sqlx::query(sql("UPDATE projects SET folder_id = $1 WHERE id = $2 AND owner_id = $3"))
+    sqlx::query(sql(
+        "UPDATE projects SET folder_id = $1 WHERE id = $2 AND owner_id = $3",
+    ))
     .bind(&payload.folder_id)
     .bind(&project_id)
     .bind(&user_id)
@@ -167,17 +180,28 @@ pub async fn move_project(
     .await
     .map_err(crate::http::server_errors::hidden)?;
 
-    if let Some(name) = payload.name.as_deref().map(str::trim).filter(|name| !name.is_empty()) {
-        sqlx::query(sql("UPDATE projects SET name = $1 WHERE id = $2 AND owner_id = $3"))
-            .bind(name)
-            .bind(&project_id)
-            .bind(&user_id)
-            .execute(&state.db)
-            .await
-            .map_err(crate::http::server_errors::hidden)?;
+    if let Some(name) = payload
+        .name
+        .as_deref()
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+    {
+        sqlx::query(sql(
+            "UPDATE projects SET name = $1 WHERE id = $2 AND owner_id = $3",
+        ))
+        .bind(name)
+        .bind(&project_id)
+        .bind(&user_id)
+        .execute(&state.db)
+        .await
+        .map_err(crate::http::server_errors::hidden)?;
     }
 
-    crate::sharing::access::revalidate_resource(&state, crate::sharing::access::Resource::Project(project_id.clone())).await;
+    crate::sharing::access::revalidate_resource(
+        &state,
+        crate::sharing::access::Resource::Project(project_id.clone()),
+    )
+    .await;
 
     let row = sqlx::query_as::<_, (String, String, String, Option<String>, String)>(sql("SELECT id, name, entrypoint, folder_id, updated_at FROM projects WHERE id = $1 AND owner_id = $2 AND deleted_at IS NULL"))
     .bind(&project_id)

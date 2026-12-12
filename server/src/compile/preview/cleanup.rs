@@ -1,6 +1,6 @@
 use super::store;
-use crate::db::sql;
 use crate::AppState;
+use crate::db::sql;
 
 async fn target_exists(state: &AppState, target: &str) -> bool {
     let query = match target.split_once(':') {
@@ -9,14 +9,20 @@ async fn target_exists(state: &AppState, target: &str) -> bool {
         _ => return false,
     };
     let id = target.split_once(':').map(|(_, id)| id).unwrap_or_default();
-    match sqlx::query_scalar::<_, i32>(query).bind(id).fetch_optional(&state.db).await {
+    match sqlx::query_scalar::<_, i32>(query)
+        .bind(id)
+        .fetch_optional(&state.db)
+        .await
+    {
         Ok(found) => found.is_some(),
         Err(_) => true,
     }
 }
 
 pub async fn forget_deleted(state: &AppState) {
-    let targets = tokio::task::spawn_blocking(store::stored_targets).await.unwrap_or_default();
+    let targets = tokio::task::spawn_blocking(store::stored_targets)
+        .await
+        .unwrap_or_default();
     let mut forgotten = Vec::new();
     for target in targets {
         if !target_exists(state, &target).await {

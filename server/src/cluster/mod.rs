@@ -1,30 +1,56 @@
 mod listener;
 
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use redis::AsyncCommands;
 use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc;
 use uuid::Uuid;
 
-use crate::desktop::devices::DeviceEvent;
 use crate::AppState;
+use crate::desktop::devices::DeviceEvent;
 
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ClusterEvent {
-    RevalidateDocument { document_id: String },
-    RevalidateProject { project_id: String },
-    RevokeUser { user_id: String },
-    RevokeDevice { device_token_id: String },
-    RevokeLogin { login_session_id: String },
-    DeviceNotification { user_id: String, event: DeviceEvent },
-    PreviewFilesChanged { event: DeviceEvent },
-    ReloadThemes { owner_id: Option<String> },
+    RevalidateDocument {
+        document_id: String,
+    },
+    RevalidateProject {
+        project_id: String,
+    },
+    RevokeUser {
+        user_id: String,
+    },
+    RevokeDevice {
+        device_token_id: String,
+    },
+    RevokeLogin {
+        login_session_id: String,
+    },
+    DeviceNotification {
+        user_id: String,
+        event: DeviceEvent,
+    },
+    PreviewFilesChanged {
+        event: DeviceEvent,
+    },
+    ReloadThemes {
+        owner_id: Option<String>,
+    },
     ReloadSettings,
-    LoginFailure { scope: String, account: String, ip_address: String, max_failures: u32, lockout_seconds: u64 },
-    LoginSuccess { scope: String, account: String },
+    LoginFailure {
+        scope: String,
+        account: String,
+        ip_address: String,
+        max_failures: u32,
+        lockout_seconds: u64,
+    },
+    LoginSuccess {
+        scope: String,
+        account: String,
+    },
 }
 
 type OutgoingMessage = (String, Vec<u8>);
@@ -57,10 +83,18 @@ impl Cluster {
             sender
         });
         if outgoing.is_some() {
-            tracing::info!("Real-time coordination through Redis is enabled for instance {instance_id}");
+            tracing::info!(
+                "Real-time coordination through Redis is enabled for instance {instance_id}"
+            );
         }
 
-        Self { instance_id, channel_prefix, client, outgoing, connected }
+        Self {
+            instance_id,
+            channel_prefix,
+            client,
+            outgoing,
+            connected,
+        }
     }
 
     pub fn is_enabled(&self) -> bool {
@@ -114,7 +148,10 @@ impl Cluster {
     }
 }
 
-async fn publish_loop(client: redis::Client, mut receiver: mpsc::UnboundedReceiver<OutgoingMessage>) {
+async fn publish_loop(
+    client: redis::Client,
+    mut receiver: mpsc::UnboundedReceiver<OutgoingMessage>,
+) {
     let mut connection: Option<redis::aio::MultiplexedConnection> = None;
     while let Some((channel, payload)) = receiver.recv().await {
         if connection.is_none() {

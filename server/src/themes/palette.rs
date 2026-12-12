@@ -54,16 +54,23 @@ pub struct ThemeInput {
 fn normalize_color(value: &str) -> Option<String> {
     let color = value.trim().to_ascii_lowercase();
     let digits = color.strip_prefix('#')?;
-    if !digits.chars().all(|character| character.is_ascii_hexdigit()) {
+    if !digits
+        .chars()
+        .all(|character| character.is_ascii_hexdigit())
+    {
         return None;
     }
     match digits.len() {
         6 => Some(color),
-        3 => Some(digits.chars().fold(String::from("#"), |mut expanded, digit| {
-            expanded.push(digit);
-            expanded.push(digit);
-            expanded
-        })),
+        3 => Some(
+            digits
+                .chars()
+                .fold(String::from("#"), |mut expanded, digit| {
+                    expanded.push(digit);
+                    expanded.push(digit);
+                    expanded
+                }),
+        ),
         _ => None,
     }
 }
@@ -97,8 +104,12 @@ impl ThemePalette {
 
     fn normalized(mut self, mode: &str) -> Result<Self, ApiError> {
         for (name, value) in self.colors_mut() {
-            *value = normalize_color(value)
-                .ok_or_else(|| (StatusCode::BAD_REQUEST, format!("{mode} {name} must be a color like #1e66f5")))?;
+            *value = normalize_color(value).ok_or_else(|| {
+                (
+                    StatusCode::BAD_REQUEST,
+                    format!("{mode} {name} must be a color like #1e66f5"),
+                )
+            })?;
         }
         Ok(self)
     }
@@ -108,10 +119,16 @@ impl ThemeInput {
     pub fn normalized(self) -> Result<Self, ApiError> {
         let name = self.name.trim().to_string();
         if name.is_empty() {
-            return Err((StatusCode::BAD_REQUEST, "Theme name cannot be empty".to_string()));
+            return Err((
+                StatusCode::BAD_REQUEST,
+                "Theme name cannot be empty".to_string(),
+            ));
         }
         if name.chars().count() > MAX_NAME_LENGTH || name.chars().any(char::is_control) {
-            return Err((StatusCode::BAD_REQUEST, format!("Theme names must be {MAX_NAME_LENGTH} characters or fewer")));
+            return Err((
+                StatusCode::BAD_REQUEST,
+                format!("Theme names must be {MAX_NAME_LENGTH} characters or fewer"),
+            ));
         }
         Ok(Self {
             name,
@@ -123,6 +140,10 @@ impl ThemeInput {
     }
 
     pub fn into_theme(self, id: String) -> Theme {
-        Theme { id, name: self.name, modes: self.modes }
+        Theme {
+            id,
+            name: self.name,
+            modes: self.modes,
+        }
     }
 }
