@@ -220,10 +220,10 @@ impl MemoryWorld {
         }
 
         let data = self.files.get(&path).cloned();
-        if data.is_some() {
-            if let Ok(mut accessed) = self.accessed_paths.lock() {
-                accessed.insert(path.clone());
-            }
+        if data.is_some()
+            && let Ok(mut accessed) = self.accessed_paths.lock()
+        {
+            accessed.insert(path.clone());
         }
         data.ok_or_else(|| FileError::NotFound(path.into()))
     }

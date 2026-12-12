@@ -235,10 +235,8 @@ fn failure(stderr: &[u8], repo: &RemoteRepo) -> ApiError {
     let lower = text.to_lowercase();
     let mentions = |needles: &[&str]| needles.iter().any(|needle| lower.contains(needle));
     let is_ssh = repo.url.is_ssh();
-    if is_ssh {
-        if let Some(error) = ssh::failure(mentions, repo.ssh.as_ref()) {
-            return error;
-        }
+    if is_ssh && let Some(error) = ssh::failure(mentions, repo.ssh.as_ref()) {
+        return error;
     }
     if !is_ssh
         && mentions(&[

@@ -41,10 +41,10 @@ async fn all_settings(state: &AppState) -> Settings {
         return Settings::default();
     };
     let settings: Settings = Arc::new(rows.into_iter().collect());
-    if let Ok(mut cache) = CACHED.write() {
-        if GENERATION.load(Ordering::SeqCst) == generation {
-            *cache = Some((settings.clone(), Instant::now()));
-        }
+    if let Ok(mut cache) = CACHED.write()
+        && GENERATION.load(Ordering::SeqCst) == generation
+    {
+        *cache = Some((settings.clone(), Instant::now()));
     }
     settings
 }

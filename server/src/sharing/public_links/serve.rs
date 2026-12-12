@@ -89,11 +89,11 @@ pub async fn serve_pdf(
     }
 
     let previous = cache::latest(&link_id);
-    if let Some((cached_fingerprint, bytes)) = &previous {
-        if *cached_fingerprint == fingerprint {
-            cache::touch(&link_id);
-            return pdf_response(&slug, &fingerprint, bytes.clone());
-        }
+    if let Some((cached_fingerprint, bytes)) = &previous
+        && *cached_fingerprint == fingerprint
+    {
+        cache::touch(&link_id);
+        return pdf_response(&slug, &fingerprint, bytes.clone());
     }
 
     let compiled = if cache::has_failed(&link_id, &fingerprint) {

@@ -106,16 +106,16 @@ pub async fn fetch(id: &str) -> Result<Value, ApiError> {
     let paper = get_json(request).await?.ok_or_else(not_found)?;
     let external_ids = paper.get("externalIds").cloned().unwrap_or(Value::Null);
 
-    if let Some(doi_name) = text(&external_ids, "DOI") {
-        if let Ok(item) = doi::fetch(doi_name).await {
-            return Ok(item);
-        }
+    if let Some(doi_name) = text(&external_ids, "DOI")
+        && let Ok(item) = doi::fetch(doi_name).await
+    {
+        return Ok(item);
     }
-    if let Some(arxiv_id) = text(&external_ids, "ArXiv") {
-        if let Ok(mut item) = doi::fetch(&arxiv_doi(arxiv_id)).await {
-            mark_arxiv(&mut item, arxiv_id);
-            return Ok(item);
-        }
+    if let Some(arxiv_id) = text(&external_ids, "ArXiv")
+        && let Ok(mut item) = doi::fetch(&arxiv_doi(arxiv_id)).await
+    {
+        mark_arxiv(&mut item, arxiv_id);
+        return Ok(item);
     }
     if text(&paper, "title").is_none() {
         return Err(not_found());

@@ -55,10 +55,10 @@ struct NodeStarts<'a> {
 
 impl NodeStarts<'_> {
     fn start_of(&mut self, span: Span) -> Option<usize> {
-        if let Some((known, start)) = self.last {
-            if known == span {
-                return start;
-            }
+        if let Some((known, start)) = self.last
+            && known == span
+        {
+            return start;
         }
         let start = if span.id() == Some(self.source.id()) {
             self.source.find(span).map(|node| node.offset())

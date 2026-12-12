@@ -101,10 +101,10 @@ pub fn remember(link_id: &str, fingerprint: &str, bytes: &[u8]) {
 }
 
 pub fn touch(link_id: &str) {
-    if let Ok(mut cache) = cache().lock() {
-        if let Some(cached) = cache.get_mut(link_id) {
-            cached.stored_at = Instant::now();
-        }
+    if let Ok(mut cache) = cache().lock()
+        && let Some(cached) = cache.get_mut(link_id)
+    {
+        cached.stored_at = Instant::now();
     }
 }
 

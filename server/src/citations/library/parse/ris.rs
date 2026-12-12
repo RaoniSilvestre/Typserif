@@ -45,10 +45,10 @@ fn finish(record: Vec<(String, String)>) -> Value {
                 set_text(&mut csl, "container-title", &value)
             }
             "PY" | "Y1" | "DA" => {
-                if !csl.contains_key("issued") {
-                    if let Some(parts) = date_parts(&value) {
-                        csl.insert("issued".to_string(), json!({ "date-parts": [parts] }));
-                    }
+                if !csl.contains_key("issued")
+                    && let Some(parts) = date_parts(&value)
+                {
+                    csl.insert("issued".to_string(), json!({ "date-parts": [parts] }));
                 }
             }
             "VL" => set_text(&mut csl, "volume", &value),

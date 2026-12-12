@@ -171,10 +171,10 @@ pub fn click_target_near(
     y: f64,
     search: ClickSearch,
 ) -> Option<ClickTarget> {
-    if search == ClickSearch::Nearest {
-        if let Some(target) = click_target(world, document, page, x, y) {
-            return Some(target);
-        }
+    if search == ClickSearch::Nearest
+        && let Some(target) = click_target(world, document, page, x, y)
+    {
+        return Some(target);
     }
     let target_on = |page: usize, x: f64, y: f64| {
         let frame = &document.pages().get(page.checked_sub(1)?)?.frame;
@@ -259,20 +259,21 @@ fn caret_after_previous_text(
     let mut leaf = root.leaf_at(cursor, Side::Before)?;
     for _ in 0..MAX_LEAVES_BACK {
         let range = leaf.range();
-        if is_text(&leaf) && range.end <= cursor {
-            if let Some(mut hit) = caret_hit(document, leaf.span(), range.len()) {
-                let between = &source.text()[range.end..cursor];
-                let line_breaks = between.matches('\n').count();
-                let starts_new_line =
-                    line_breaks >= 2 || (line_breaks == 1 && !between.trim().is_empty());
-                if starts_new_line {
-                    if let Some(start) = caret_hit(document, leaf.span(), 0) {
-                        hit.point.x = start.point.x;
-                    }
-                    hit.point.y += hit.font_size * NEW_LINE_DISTANCE;
+        if is_text(&leaf)
+            && range.end <= cursor
+            && let Some(mut hit) = caret_hit(document, leaf.span(), range.len())
+        {
+            let between = &source.text()[range.end..cursor];
+            let line_breaks = between.matches('\n').count();
+            let starts_new_line =
+                line_breaks >= 2 || (line_breaks == 1 && !between.trim().is_empty());
+            if starts_new_line {
+                if let Some(start) = caret_hit(document, leaf.span(), 0) {
+                    hit.point.x = start.point.x;
                 }
-                return Some(hit);
+                hit.point.y += hit.font_size * NEW_LINE_DISTANCE;
             }
+            return Some(hit);
         }
         leaf = leaf.prev_leaf()?;
     }

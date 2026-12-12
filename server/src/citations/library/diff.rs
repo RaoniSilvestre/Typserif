@@ -183,17 +183,16 @@ fn find_match<'a>(
             return found;
         }
     }
-    if let Some(doi) = doi(&incoming.csl) {
-        if let Some(found) =
+    if let Some(doi) = doi(&incoming.csl)
+        && let Some(found) =
             available().find(|item| self::doi(&item.csl).as_deref() == Some(doi.as_str()))
-        {
-            return Some(found);
-        }
+    {
+        return Some(found);
     }
-    if let Some(key) = CslItem::new(&incoming.csl).citation_key() {
-        if let Some(found) = available().find(|item| item.citation_key == key) {
-            return Some(found);
-        }
+    if let Some(key) = CslItem::new(&incoming.csl).citation_key()
+        && let Some(found) = available().find(|item| item.citation_key == key)
+    {
+        return Some(found);
     }
     let wanted = title_and_year(&incoming.csl)?;
     available().find(|item| title_and_year(&item.csl).as_deref() == Some(wanted.as_str()))

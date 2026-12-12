@@ -113,13 +113,12 @@ pub fn parse_catalog(body: &str) -> Result<Vec<GoogleFamily>, ApiError> {
 }
 
 async fn catalog() -> Result<Arc<Vec<GoogleFamily>>, ApiError> {
-    if let Ok(cached) = catalog_cache().lock() {
-        if let Some(catalog) = cached
+    if let Ok(cached) = catalog_cache().lock()
+        && let Some(catalog) = cached
             .as_ref()
             .filter(|catalog| catalog.loaded_at.elapsed() < CATALOG_LIFETIME)
-        {
-            return Ok(catalog.families.clone());
-        }
+    {
+        return Ok(catalog.families.clone());
     }
     let families = tokio::task::spawn_blocking(|| {
         let bytes = get_bytes(CATALOG_URL, MAX_CATALOG_BYTES)?;

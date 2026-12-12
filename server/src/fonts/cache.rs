@@ -131,13 +131,12 @@ pub async fn library_fonts(state: &AppState, scope: &FontScope) -> Arc<Vec<Cache
     if current.is_empty() {
         return Arc::new(Vec::new());
     }
-    if let Ok(cached) = libraries().lock() {
-        if let Some(library) = cached
+    if let Ok(cached) = libraries().lock()
+        && let Some(library) = cached
             .get(scope.key())
             .filter(|library| library.signature == current)
-        {
-            return library.fonts.clone();
-        }
+    {
+        return library.fonts.clone();
     }
 
     let fonts = Arc::new(load(state, scope).await);

@@ -90,11 +90,11 @@ pub async fn upload_file_global(
             .to_vec();
         crate::integrations::virus_scan::check(&data, &file_name).await?;
 
-        if crate::fonts::is_font_name(&file_name) {
-            if let Some(font) = crate::fonts::intake::read_font(&file_name, data.clone()) {
-                library_fonts.push(font);
-                continue;
-            }
+        if crate::fonts::is_font_name(&file_name)
+            && let Some(font) = crate::fonts::intake::read_font(&file_name, data.clone())
+        {
+            library_fonts.push(font);
+            continue;
         }
 
         crate::accounts::storage::ensure_room(&state, &user_id, data.len() as i64).await?;

@@ -105,10 +105,9 @@ pub fn merge_text_into_blob(stored: Option<&[u8]>, replacement: &str) -> Vec<u8>
         doc.transact_mut().apply_update(update);
     }
     apply_replacement(&doc, replacement);
-    let encoded = doc
-        .transact()
-        .encode_state_as_update_v1(&StateVector::default());
-    encoded
+
+    doc.transact()
+        .encode_state_as_update_v1(&StateVector::default())
 }
 
 pub async fn replace_text(state: &AppState, room_id: &str, replacement: &str) -> bool {
@@ -122,8 +121,8 @@ pub async fn replace_text(state: &AppState, room_id: &str, replacement: &str) ->
         if !apply_replacement(doc, replacement) {
             return true;
         }
-        let difference = doc.transact().encode_diff_v1(&state_before);
-        difference
+
+        doc.transact().encode_diff_v1(&state_before)
     };
     relay::publish_update(state, room_id, update);
     true
@@ -135,15 +134,15 @@ pub async fn store_text(
     stored: Option<&[u8]>,
     replacement: &str,
 ) -> Vec<u8> {
-    if replace_text(state, room_id, replacement).await {
-        if let Some(awareness) = room(state, room_id).await {
-            let awareness = awareness.read().await;
-            let encoded = awareness
-                .doc()
-                .transact()
-                .encode_state_as_update_v1(&StateVector::default());
-            return encoded;
-        }
+    if replace_text(state, room_id, replacement).await
+        && let Some(awareness) = room(state, room_id).await
+    {
+        let awareness = awareness.read().await;
+        let encoded = awareness
+            .doc()
+            .transact()
+            .encode_state_as_update_v1(&StateVector::default());
+        return encoded;
     }
     merge_text_into_blob(stored, replacement)
 }

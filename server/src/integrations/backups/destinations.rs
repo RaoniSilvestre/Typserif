@@ -157,13 +157,12 @@ fn webdav_listing(agent: &ureq::Agent, folder: &str, authorization: &str) -> Vec
     let mut names = Vec::new();
     for part in body.split("href>").skip(1) {
         let href = part.split('<').next().unwrap_or_default();
-        if let Some(name) = href.trim_end_matches('/').rsplit('/').next() {
-            if name.starts_with(FILE_PREFIX)
-                && name.ends_with(".zip")
-                && !names.contains(&name.to_string())
-            {
-                names.push(name.to_string());
-            }
+        if let Some(name) = href.trim_end_matches('/').rsplit('/').next()
+            && name.starts_with(FILE_PREFIX)
+            && name.ends_with(".zip")
+            && !names.contains(&name.to_string())
+        {
+            names.push(name.to_string());
         }
     }
     names

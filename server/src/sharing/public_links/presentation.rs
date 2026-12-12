@@ -85,11 +85,11 @@ async fn compiled_slides(
         .ok_or(Unavailable::Missing)?;
     let fingerprint = cache::fingerprint(&input);
     let previous = cache::latest(&key);
-    if let Some((cached_fingerprint, bytes)) = &previous {
-        if *cached_fingerprint == fingerprint {
-            cache::touch(&key);
-            return decode(bytes).ok_or(Unavailable::CannotCompile);
-        }
+    if let Some((cached_fingerprint, bytes)) = &previous
+        && *cached_fingerprint == fingerprint
+    {
+        cache::touch(&key);
+        return decode(bytes).ok_or(Unavailable::CannotCompile);
     }
     let fall_back = |previous: Option<(String, Vec<u8>)>| {
         previous

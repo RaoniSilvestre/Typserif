@@ -177,10 +177,10 @@ async fn join_room(
     }
 
     let ydoc = Doc::new();
-    if let Some(content) = initial_content(state, &save_target).await {
-        if let Ok(update) = Update::decode_v1(&content) {
-            ydoc.transact_mut().apply_update(update);
-        }
+    if let Some(content) = initial_content(state, &save_target).await
+        && let Ok(update) = Update::decode_v1(&content)
+    {
+        ydoc.transact_mut().apply_update(update);
     }
 
     let awareness = Arc::new(RwLock::new(Awareness::new(ydoc)));

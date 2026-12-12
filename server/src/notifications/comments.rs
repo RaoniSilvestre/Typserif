@@ -153,20 +153,21 @@ async fn send_comment_notifications(state: AppState, comment: CommentView, actor
                 .await;
             }
         }
-    } else if let Some(owner_id) = item_owner(&state, &context).await {
-        if is_person(&state, &owner_id).await && notified.insert(owner_id.clone()) {
-            notify(
-                &state,
-                base(
-                    &context,
-                    &comment,
-                    &actor_id,
-                    owner_id,
-                    NotificationKind::Comment,
-                ),
-            )
-            .await;
-        }
+    } else if let Some(owner_id) = item_owner(&state, &context).await
+        && is_person(&state, &owner_id).await
+        && notified.insert(owner_id.clone())
+    {
+        notify(
+            &state,
+            base(
+                &context,
+                &comment,
+                &actor_id,
+                owner_id,
+                NotificationKind::Comment,
+            ),
+        )
+        .await;
     }
 }
 

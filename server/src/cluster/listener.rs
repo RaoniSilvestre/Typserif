@@ -43,10 +43,10 @@ async fn dispatch(state: &AppState, channel: &str, payload: &[u8]) {
 
     if let Some(room_id) = channel.strip_prefix(&state.cluster.room_channel_prefix()) {
         relay::apply_remote_frame(state, room_id, body).await;
-    } else if channel == state.cluster.events_channel() {
-        if let Ok(event) = serde_json::from_slice::<ClusterEvent>(body) {
-            apply_event(state, event).await;
-        }
+    } else if channel == state.cluster.events_channel()
+        && let Ok(event) = serde_json::from_slice::<ClusterEvent>(body)
+    {
+        apply_event(state, event).await;
     }
 }
 

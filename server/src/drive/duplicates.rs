@@ -192,10 +192,10 @@ async fn current_file_content(
     kind: &str,
     stored: Option<Vec<u8>>,
 ) -> Vec<u8> {
-    if kind == "text" {
-        if let Some(text) = live_text(state, &project_file_room(project_id, file_id)).await {
-            return encode_text_blob(&text);
-        }
+    if kind == "text"
+        && let Some(text) = live_text(state, &project_file_room(project_id, file_id)).await
+    {
+        return encode_text_blob(&text);
     }
     stored.unwrap_or_default()
 }

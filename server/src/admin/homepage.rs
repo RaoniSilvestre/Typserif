@@ -160,13 +160,12 @@ async fn fresh_stats(state: &AppState) -> StatsData {
 async fn stats(state: &AppState) -> StatsData {
     static CACHE: OnceLock<Mutex<Option<(Instant, StatsData)>>> = OnceLock::new();
     let cache = CACHE.get_or_init(|| Mutex::new(None));
-    if let Ok(cached) = cache.lock() {
-        if let Some((_, stats)) = cached
+    if let Ok(cached) = cache.lock()
+        && let Some((_, stats)) = cached
             .as_ref()
             .filter(|(loaded_at, _)| loaded_at.elapsed() < STATS_LIFETIME)
-        {
-            return stats.clone();
-        }
+    {
+        return stats.clone();
     }
     let stats = fresh_stats(state).await;
     if let Ok(mut cached) = cache.lock() {

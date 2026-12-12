@@ -65,10 +65,10 @@ struct Store {
 }
 
 fn default_dir() -> PathBuf {
-    if let Ok(dir) = std::env::var("PREVIEW_CACHE_DIR") {
-        if !dir.trim().is_empty() {
-            return PathBuf::from(dir);
-        }
+    if let Ok(dir) = std::env::var("PREVIEW_CACHE_DIR")
+        && !dir.trim().is_empty()
+    {
+        return PathBuf::from(dir);
     }
     if Path::new("/data").is_dir() {
         return PathBuf::from("/data/preview-cache");
@@ -268,10 +268,10 @@ impl Store {
 
     fn touch(&self, key: &str) {
         let now = SystemTime::now();
-        if let Ok(mut index) = self.index.lock() {
-            if let Some(entry) = index.entries.get_mut(key) {
-                entry.last_used = now;
-            }
+        if let Ok(mut index) = self.index.lock()
+            && let Some(entry) = index.entries.get_mut(key)
+        {
+            entry.last_used = now;
         }
         if let Ok(file) = fs::File::options().append(true).open(self.entry_path(key)) {
             let _ = file.set_modified(now);
@@ -452,10 +452,10 @@ impl Store {
                 self.remove_entry(index, &key);
             }
         }
-        if index.total_bytes > self.max_bytes {
-            if let Some(keep) = keep {
-                self.remove_entry(index, keep);
-            }
+        if index.total_bytes > self.max_bytes
+            && let Some(keep) = keep
+        {
+            self.remove_entry(index, keep);
         }
     }
 

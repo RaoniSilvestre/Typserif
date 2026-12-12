@@ -35,10 +35,10 @@ fn forwarded_address(headers: &HeaderMap) -> Option<String> {
 }
 
 pub fn client_ip(headers: &HeaderMap, socket: Option<SocketAddr>) -> String {
-    if trusts_proxy_headers() {
-        if let Some(address) = forwarded_address(headers) {
-            return address;
-        }
+    if trusts_proxy_headers()
+        && let Some(address) = forwarded_address(headers)
+    {
+        return address;
     }
     socket
         .map(|address| address.ip().to_canonical().to_string())

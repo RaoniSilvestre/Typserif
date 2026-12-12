@@ -86,10 +86,9 @@ async fn compile_in_background(
                 outside_dependencies: Some(today),
                 ..
             }) = result
+                && let Some(key) = key
             {
-                if let Some(key) = key {
-                    preview::store::save(&key, &target, &svgs, &stats, &notes, today);
-                }
+                preview::store::save(&key, &target, &svgs, &stats, &notes, today);
             }
             tracing::info!(
                 "Warm-up: compiled {target} in {} ms{}",

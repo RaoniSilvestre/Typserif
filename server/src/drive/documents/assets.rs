@@ -179,12 +179,11 @@ async fn readable_files(
         };
         if entry.linked_to_document || in_shared_folder {
             readable.push((entry, None));
-        } else if is_font_name(&entry.file.name) {
-            if let Ok(data) = file_data(state, &entry.file.id).await {
-                if crate::compile::fonts::is_font_data(&data) {
-                    readable.push((entry, Some(data)));
-                }
-            }
+        } else if is_font_name(&entry.file.name)
+            && let Ok(data) = file_data(state, &entry.file.id).await
+            && crate::compile::fonts::is_font_data(&data)
+        {
+            readable.push((entry, Some(data)));
         }
     }
     Ok(readable)
@@ -409,24 +408,19 @@ pub async fn upload_asset(
             .to_vec();
         crate::integrations::virus_scan::check(&data, &file_name).await?;
 
-        if crate::fonts::is_font_name(&file_name) {
-            if let Some(font) = crate::fonts::intake::read_font(&file_name, data.clone()) {
-                let scope = crate::fonts::FontScope::Account(document.owner_id.clone());
-                let uploader = user_id.clone().unwrap_or_default();
-                let added = crate::fonts::library::add_fonts(
-                    &state,
-                    &scope,
-                    &uploader,
-                    "upload",
-                    vec![font],
-                )
-                .await?;
-                return Ok(Json(serde_json::json!({
-                    "filename": file_name,
-                    "font_family": added.into_iter().next(),
-                    "added_to_font_library": true
-                })));
-            }
+        if crate::fonts::is_font_name(&file_name)
+            && let Some(font) = crate::fonts::intake::read_font(&file_name, data.clone())
+        {
+            let scope = crate::fonts::FontScope::Account(document.owner_id.clone());
+            let uploader = user_id.clone().unwrap_or_default();
+            let added =
+                crate::fonts::library::add_fonts(&state, &scope, &uploader, "upload", vec![font])
+                    .await?;
+            return Ok(Json(serde_json::json!({
+                "filename": file_name,
+                "font_family": added.into_iter().next(),
+                "added_to_font_library": true
+            })));
         }
 
         crate::accounts::storage::ensure_room(&state, &document.owner_id, data.len() as i64)

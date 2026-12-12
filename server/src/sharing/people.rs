@@ -211,21 +211,22 @@ pub async fn suggestions(
     let already_listed = people
         .iter()
         .any(|person| person.email.eq_ignore_ascii_case(&query));
-    if looks_like_full_email(&query) && !already_listed && allow_exact_lookup(&user_id) {
-        if let Some((id, username, email)) = person_with_email(&state, &query)
+    if looks_like_full_email(&query)
+        && !already_listed
+        && allow_exact_lookup(&user_id)
+        && let Some((id, username, email)) = person_with_email(&state, &query)
             .await
             .filter(|(id, _, _)| *id != user_id)
-        {
-            people.insert(
-                0,
-                Person {
-                    id,
-                    username,
-                    email,
-                    known: false,
-                },
-            );
-        }
+    {
+        people.insert(
+            0,
+            Person {
+                id,
+                username,
+                email,
+                known: false,
+            },
+        );
     }
     Ok(Json(people))
 }

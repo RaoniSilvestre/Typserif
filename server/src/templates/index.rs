@@ -159,10 +159,10 @@ fn is_fresh(cached: &Option<CachedIndex>) -> bool {
 pub async fn templates() -> Result<Arc<Vec<Template>>, ApiError> {
     {
         let cached = INDEX.read().await;
-        if is_fresh(&cached) {
-            if let Some(index) = cached.as_ref() {
-                return Ok(index.templates.clone());
-            }
+        if is_fresh(&cached)
+            && let Some(index) = cached.as_ref()
+        {
+            return Ok(index.templates.clone());
         }
     }
 

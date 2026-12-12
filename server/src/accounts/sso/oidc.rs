@@ -125,14 +125,13 @@ fn check_claims(
     {
         return Err("the ID token came from an unexpected issuer".to_string());
     }
-    if let Some(expected_domain) = &provider.hosted_domain {
-        if text_field(claims, "hd")
+    if let Some(expected_domain) = &provider.hosted_domain
+        && text_field(claims, "hd")
             .map(|domain| domain.to_lowercase())
             .as_deref()
             != Some(expected_domain.as_str())
-        {
-            return Err(format!("only {expected_domain} accounts can sign in"));
-        }
+    {
+        return Err(format!("only {expected_domain} accounts can sign in"));
     }
     Ok(())
 }

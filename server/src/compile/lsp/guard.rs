@@ -90,12 +90,11 @@ impl LspGuard {
         if value.get("method").and_then(Value::as_str) == Some(DIAGNOSTICS_NOTIFICATION) {
             return false;
         }
-        if value.get("method").and_then(Value::as_str) == Some(CONFIGURATION_REQUEST) {
-            if let (Some(id), Ok(mut pending)) =
+        if value.get("method").and_then(Value::as_str) == Some(CONFIGURATION_REQUEST)
+            && let (Some(id), Ok(mut pending)) =
                 (message_id(&value), self.pending_configuration_ids.lock())
-            {
-                pending.insert(id);
-            }
+        {
+            pending.insert(id);
         }
         true
     }

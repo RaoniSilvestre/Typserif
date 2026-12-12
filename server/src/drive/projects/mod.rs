@@ -28,10 +28,9 @@ pub fn encode_text_blob(text: &str) -> Vec<u8> {
     let doc = Doc::new();
     let handle = doc.get_or_insert_text(TEXT_NAME);
     handle.insert(&mut doc.transact_mut(), 0, text);
-    let bytes = doc
-        .transact()
-        .encode_state_as_update_v1(&StateVector::default());
-    bytes
+
+    doc.transact()
+        .encode_state_as_update_v1(&StateVector::default())
 }
 
 pub fn decode_text_blob(blob: &[u8]) -> String {
@@ -40,8 +39,8 @@ pub fn decode_text_blob(blob: &[u8]) -> String {
         doc.transact_mut().apply_update(update);
     }
     let handle = doc.get_or_insert_text(TEXT_NAME);
-    let text = handle.get_string(&doc.transact());
-    text
+
+    handle.get_string(&doc.transact())
 }
 
 pub(crate) fn is_text_path(path: &str) -> bool {

@@ -42,12 +42,12 @@ impl Drop for LspSlot {
             return;
         };
         sessions.total = sessions.total.saturating_sub(1);
-        if let Some(user) = &self.user_id {
-            if let Some(used) = sessions.per_user.get_mut(user) {
-                *used = used.saturating_sub(1);
-                if *used == 0 {
-                    sessions.per_user.remove(user);
-                }
+        if let Some(user) = &self.user_id
+            && let Some(used) = sessions.per_user.get_mut(user)
+        {
+            *used = used.saturating_sub(1);
+            if *used == 0 {
+                sessions.per_user.remove(user);
             }
         }
     }
