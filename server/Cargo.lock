@@ -4080,6 +4080,7 @@ dependencies = [
  "object_store",
  "qrcode",
  "redis",
+ "reqwest",
  "rustls",
  "serde",
  "serde_json",
