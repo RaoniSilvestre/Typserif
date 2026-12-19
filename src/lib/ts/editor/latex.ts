@@ -11,7 +11,6 @@ export function latexEditorExtensions(): Extension[] {
             autoCloseBrackets: false,
             enableLinting: true,
             enableTooltips: true,
-            // Editor.svelte mounts one autocompletion override list shared by LaTeX and snippets.
             enableAutocomplete: false,
             fileName: 'main.tex'
         })
