@@ -1,29 +1,26 @@
+This release fixes several security problems. Please update soon, above all if your server allows public registration together with single sign-on or email codes.
+
 ## Before you update
 
-- The repository moved to [sudotea/Typserif](https://github.com/sudotea/Typserif) and the Docker image is now `ghcr.io/sudotea/typserif`. Change the image in `docker-compose.yml`; `ghcr.io/sirblobby/typserif` gets no new versions. See [moving to the sudotea image](https://sudotea.github.io/Typserif/self-hosting/updates-and-backups/#moving-to-the-sudotea-image).
-- LaTeX is now off by default on new servers. Servers that already have LaTeX documents keep it on (bc32d74).
-- The documentation moved to [sudotea.github.io/Typserif](https://sudotea.github.io/Typserif/).
+- Single sign-on and directory sign-in no longer connect to an existing account whose email was never verified. Those people reset their password once, or an administrator confirms their address. Accounts that are already connected keep working. See [who gets in](https://sudotea.github.io/Typserif/self-hosting/sign-in/#who-gets-in).
+- Resetting a forgotten password, a temporary password and an administrator's **Sign out everywhere** now also delete the account's app passwords and API keys. Create new ones afterwards.
+
+## Security
+
+- Single sign-on and email codes no longer give access to an account that someone else registered with your email address (9de1a17)
+- Resetting a password ends all access, including app passwords and API keys (9de1a17)
+- Changing where a backup goes asks for its password or secret key again (f4dfcb1)
+- S3 backups cannot be pointed at private addresses through redirects or misleading addresses (f4dfcb1)
+- Cleaned SVGs no longer keep comments and processing instructions (4da3ba8)
 
 ## Additions
 
-- Create documents from templates, and missing template thumbnails are filled in (95949e2)
-- Insert drawings as SVG through the utils package (93e1514)
-- A compile delay for the live preview in Site Settings or with `PREVIEW_COMPILE_DELAY_MS` (aff27fe)
-- The server loads `.env` files (63e771b)
-- Docker images for arm64 as well as amd64 (74ee9f4)
-
-## Improvements
-
-- Live previews of the same document share their compiles, so several people typing no longer slow each other down (aff27fe)
-- The live preview reloads files only when a file or package is missing, and reuses files that have not changed (3964abe)
-- Autosave skips documents that have not changed (3964abe)
-- Template thumbnails render one at a time (287ea70)
-- Drawings work by file name without an extra compile (0c56a97)
+- People can register through a sign-in provider such as Keycloak, even when public registration is off (d78c148, 4f8d8ac)
+- `SSO_REGISTRATION_PROVIDER`, `SSO_AUTO_CREATE_ACCOUNTS` and a registration URL for each provider (d78c148)
 
 ## Fixes
 
-- Korean, Japanese and Chinese input works in Suggesting mode (a99ee89)
-- The zoomed preview scrolls all the way to its left edge (040db8c)
-- Drawing titles stay unique within a folder (32844e1)
+- LaTeX documents and projects open again instead of showing an error (2127810)
+- Moving a file or folder over WebDAV no longer puts it in the trash when the move cannot work (b987bc8)
 
-**Full Changelog**: https://github.com/sudotea/Typserif/compare/2.5.1...2.5.2
+**Full Changelog**: https://github.com/sudotea/Typserif/compare/2.5.2...2.5.3
