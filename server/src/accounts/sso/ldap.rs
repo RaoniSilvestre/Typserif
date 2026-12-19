@@ -62,6 +62,7 @@ fn load_config() -> Option<LdapConfig> {
             trust_email,
             hosted_domain: None,
             secret_in_body: false,
+            registration_url: None,
         },
     })
 }
