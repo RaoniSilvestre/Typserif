@@ -117,7 +117,7 @@ When someone signs in with a provider:
 
 1. If they linked that provider before, they are signed in to that account.
 2. If their confirmed email matches an existing account whose email is also verified, the provider is linked to it. If that account never verified its email, sign-in is refused until the person resets its password, because someone else may have registered with their address.
-3. Otherwise, a new account is made only if **Create accounts on first sign-in** is turned on in **Site Settings → Security → Authentication**, or a registration provider is chosen (see below).
+3. Otherwise, a new account is made only if **Create accounts on first sign-in** is turned on in **Site Settings → Security → Authentication**, or the provider is the registration provider (see below).
 
 People can link and unlink providers themselves in **Settings → Security**.
 
@@ -125,7 +125,7 @@ Resetting the password of an account with an unverified email, or signing in to 
 
 Without email on the server, an administrator can mark the address as confirmed in **Site Settings → People → Users**. Check first that the account belongs to that person, and give it a temporary password.
 
-To set the starting value from the environment, add `SSO_AUTO_CREATE_ACCOUNTS=true`. Once the setting is saved in **Site Settings**, the saved value is used.
+To set the starting value of **Create accounts on first sign-in** from the environment, add `SSO_AUTO_CREATE_ACCOUNTS=true`. Once the setting is saved in **Site Settings**, the saved value is used.
 
 ## Registration through a provider
 
@@ -140,7 +140,7 @@ Typserif fills in these placeholders before showing the link:
 - `{redirect_url}`: the provider's redirect URL, such as `https://typst.example.com/api/auth/sso/company/callback`.
 - `{client_id}`: the provider's client ID.
 
-Both are encoded for use in a URL. With the Keycloak address above, people come back to Typserif after they sign up.
+Both are encoded for use in a URL. With the Keycloak address above, people come back to Typserif after they sign up and are signed in. Leave `state` out of the address: Typserif uses it to tell a sign-up from a normal sign-in.
 
 Google and GitHub use `GOOGLE_REGISTRATION_URL` and `GITHUB_REGISTRATION_URL`.
 
@@ -149,7 +149,8 @@ Then choose the provider under **Registration provider** in **Site Settings → 
 While a registration provider is chosen:
 
 - The registration page shows a **Create an account with …** button that opens the sign-up page, even when public registration is off.
-- **Create accounts on first sign-in** is always on, so people get a Typserif account the first time they sign in with the provider. Allowed email domains still apply.
+- People get a Typserif account the first time they sign in with this provider. Other providers create accounts only when **Create accounts on first sign-in** is on. Allowed email domains still apply.
+- The provider must confirm email addresses, or have `OIDC_<NAME>_TRUST_EMAIL=true`. Without a confirmed address no account is made.
 
 ## Passwords off
 
