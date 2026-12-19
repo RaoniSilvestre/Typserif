@@ -105,7 +105,7 @@ LDAP_NAME=Company
 
 People type their directory username or email and password on the normal sign-in page. Typserif finds them with a service account, then checks the password by signing in to the directory as them. Typserif never stores directory passwords.
 
-- Accounts of people who already use Typserif with the same email are connected the first time they sign in this way.
+- Accounts of people who already use Typserif with the same email are connected the first time they sign in this way, if their email is verified.
 - New accounts are made only when **Create accounts on first sign-in** is on, as for single sign-on.
 - Passwords stored in Typserif keep working, so administrators can still sign in if the directory is down.
 - To let only one group in, put it in `LDAP_USER_FILTER`. For Active Directory, see the examples in the [Settings reference](configuration.md#single-sign-on).
@@ -116,10 +116,14 @@ People type their directory username or email and password on the normal sign-in
 When someone signs in with a provider:
 
 1. If they linked that provider before, they are signed in to that account.
-2. If their confirmed email matches an existing account, the provider is linked to it.
+2. If their confirmed email matches an existing account whose email is also verified, the provider is linked to it. If that account never verified its email, sign-in is refused until the person resets its password, because someone else may have registered with their address.
 3. Otherwise, a new account is made only if **Create accounts on first sign-in** is turned on in **Site Settings → Security → Authentication**.
 
 People can link and unlink providers themselves in **Settings → Security**.
+
+Resetting the password of an account with an unverified email, or signing in to it with an email code, removes everything that could sign in to it before: its password, connected accounts, two-factor authentication, app passwords, API keys, devices and sessions. After an email code, people can set a new password in **Settings**.
+
+Without email on the server, an administrator can mark the address as confirmed in **Site Settings → People → Users**. Check first that the account belongs to that person, and give it a temporary password.
 
 ## Passwords off
 

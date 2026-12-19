@@ -3,6 +3,7 @@ pub mod auth_settings;
 pub mod avatars;
 pub mod client_info;
 pub mod cookies;
+pub mod credentials;
 pub mod email_code;
 pub mod email_tokens;
 pub mod login_guard;
