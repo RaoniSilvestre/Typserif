@@ -9,6 +9,7 @@ pub mod email_tokens;
 pub mod login_guard;
 pub mod lookup;
 pub mod models;
+pub mod one_time_codes;
 pub mod passwords;
 pub mod policy;
 pub mod random_text;

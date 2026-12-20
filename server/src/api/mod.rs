@@ -1,5 +1,6 @@
 pub mod access;
 pub mod authentication;
+pub mod connect_codes;
 pub mod errors;
 pub mod git;
 pub mod key_items;
@@ -7,6 +8,7 @@ pub mod keys;
 pub mod latex;
 pub mod limits;
 pub mod models;
+pub mod new_key;
 pub mod options;
 pub mod overrides;
 pub mod permissions;

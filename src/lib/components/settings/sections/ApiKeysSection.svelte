@@ -6,19 +6,8 @@
     import SettingsCard from '#lib/components/settings/SettingsCard.svelte';
     import ApiUsagePanel from '#lib/components/settings/api-keys/ApiUsagePanel.svelte';
     import { API_DOCS_URL } from '#lib/ts/site/links';
-    import { isExpired, keyFromCreated, scopeLabels, type ApiKey, type CreatedApiKey } from '#lib/ts/account/api-keys';
+    import { createKey, isExpired, keyFromCreated, scopeLabels, type ApiKey, type NewKeyRequest, type OwnLimits } from '#lib/ts/account/api-keys';
     import CreateKeyForm from '#lib/components/settings/api-keys/CreateKeyForm.svelte';
-
-    type OwnLimits = {
-        api_enabled: boolean;
-        rate_limit: number;
-        max_keys: number;
-        daily_quota: number;
-        key_count: number;
-        requests_today: number;
-        scopes: string[];
-        allow_shared: boolean;
-    };
 
     let keys = $state<ApiKey[]>([]);
     let limits = $state<OwnLimits | null>(null);
@@ -36,7 +25,7 @@
     let apiDisabled = $derived(limits ? !limits.api_enabled : false);
     let keySummary = $derived.by(() => {
         if (!limits) return undefined;
-        const today = limits.daily_quota > 0 ? `${limits.requests_today.toLocaleString()} of ${limits.daily_quota.toLocaleString()} requests today` : `${limits.requests_today.toLocaleString()} requests today`;
+        const today = limits.daily_quota > 0 ? `${limits.requests_today.toLocaleString()} of ${limits.daily_quota.toLocaleString()} requests today` : `${limits.requests_today.toLocaleString()} request${limits.requests_today === 1 ? '' : 's'} today`;
         return `${keys.length} of ${limits.max_keys} keys · up to ${limits.rate_limit} requests per minute · ${today}`;
     });
 
@@ -54,7 +43,8 @@
         loading = false;
     }
 
-    function keyCreated(created: CreatedApiKey) {
+    async function create(request: NewKeyRequest) {
+        const created = await createKey(request);
         revealedKey = { key: created.key, name: created.name };
         copied = false;
         keys = [keyFromCreated(created), ...keys];
@@ -102,6 +92,10 @@
             <Icon icon="mdi:book-open-variant" class="text-base" />
             API docs
         </a>
+        <a href="/connect" class={secondaryButtonClass}>
+            <Icon icon="mdi:connection" class="text-base" />
+            Connect an app
+        </a>
         <button
             onclick={() => (showCreateForm = !showCreateForm)}
             disabled={apiDisabled || (atKeyLimit && !showCreateForm)}
@@ -146,7 +140,7 @@
     {/if}
 
     {#if showCreateForm && limits}
-        <CreateKeyForm maxRateLimit={limits.rate_limit} allowedScopes={limits.scopes} allowShared={limits.allow_shared} onCreated={keyCreated} />
+        <CreateKeyForm maxRateLimit={limits.rate_limit} allowedScopes={limits.scopes} allowShared={limits.allow_shared} onSubmit={create} />
     {/if}
 
     <SettingsCard title="Your keys" description={keySummary}>

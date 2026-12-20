@@ -33,6 +33,18 @@ pub const TABLES: &[Table] = &[
         constraints: &["PRIMARY KEY (key_id, kind, item_id)"],
     },
     Table {
+        name: "api_connect_codes",
+        columns: &[
+            plain("id", "TEXT PRIMARY KEY"),
+            required_reference("user_id", "users", "TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE"),
+            plain("code_hash", "TEXT NOT NULL UNIQUE"),
+            plain("request", "TEXT NOT NULL"),
+            created_at("created_at"),
+            plain("expires_at", "TEXT NOT NULL"),
+        ],
+        constraints: &[],
+    },
+    Table {
         name: "api_render_cache",
         columns: &[
             plain("id", "TEXT PRIMARY KEY"),

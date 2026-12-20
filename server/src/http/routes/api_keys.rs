@@ -9,6 +9,7 @@ pub fn routes() -> Router<AppState> {
         .route("/admin/api-access/permissions", get(api::permissions::get_permissions).put(api::permissions::update_permissions))
         .route("/admin/api-access/users/{id}", put(api::limits::update_user_limits))
         .route("/keys", get(api::keys::list_keys).post(api::keys::create_key))
+        .route("/keys/connect-codes", post(api::connect_codes::create_code))
         .route("/keys/usage", get(api::usage::usage_report))
         .route("/keys/items", get(api::key_items::list_choices))
         .route("/keys/limits", get(api::limits::own_limits))

@@ -57,7 +57,11 @@ pub fn build_router(state: AppState) -> Router {
         )
         .nest(
             "/v1",
-            public_api::routes().route_layer(axum::middleware::from_fn_with_state(state.clone(), crate::api::request_tracking::track_requests)).layer(axum::middleware::from_fn(metrics::middleware::time_requests)).layer(TraceLayer::new_for_http().make_span_with(request_span)),
+            public_api::routes()
+                .route_layer(axum::middleware::from_fn_with_state(state.clone(), crate::api::request_tracking::track_requests))
+                .merge(public_api::open_routes())
+                .layer(axum::middleware::from_fn(metrics::middleware::time_requests))
+                .layer(TraceLayer::new_for_http().make_span_with(request_span)),
         )
         .nest("/yjs", live::routes().layer(TraceLayer::new_for_http().make_span_with(request_span)))
         .route("/pdf/{slug}", get(crate::sharing::public_links::serve::serve_pdf).layer(TraceLayer::new_for_http().make_span_with(request_span)))

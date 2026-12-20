@@ -63,3 +63,7 @@ pub fn routes() -> Router<AppState> {
         .route("/starred", get(api::read::starred::list_starred))
         .route("/teams", get(api::read::teams::list_teams))
 }
+
+pub fn open_routes() -> Router<AppState> {
+    Router::new().route("/connect", post(api::connect_codes::connect))
+}

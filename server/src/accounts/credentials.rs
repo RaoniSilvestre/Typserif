@@ -6,9 +6,10 @@ use crate::AppState;
 
 type ApiError = (StatusCode, String);
 
-const ACCESS_RECORDS: [&str; 4] = [
+const ACCESS_RECORDS: [&str; 5] = [
     "DELETE FROM app_passwords WHERE user_id = $1",
     "DELETE FROM api_keys WHERE user_id = $1",
+    "DELETE FROM api_connect_codes WHERE user_id = $1",
     "DELETE FROM desktop_link_codes WHERE user_id = $1",
     "DELETE FROM pending_sign_ins WHERE user_id = $1",
 ];

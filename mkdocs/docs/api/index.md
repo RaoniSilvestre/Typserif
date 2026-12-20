@@ -46,6 +46,27 @@ Authorization: Bearer td_your_api_key_here
 
 Create, regenerate and revoke keys in **Settings → API Keys**. The full key is shown only once, when it is created or regenerated.
 
+### Connecting an app with a code
+
+Apps can get a key without anyone copying it:
+
+1. The app sends the user to `/connect` on your Typserif server. The user chooses what the app may do and gets a code such as `Y8AN-FSCD`.
+2. The user enters the code in the app.
+3. The app exchanges it, without an `Authorization` header:
+
+```http
+POST /v1/connect
+Content-Type: application/json
+
+{ "code": "Y8AN-FSCD" }
+```
+
+```json
+{ "key": "td_...", "name": "Claude on my laptop", "username": "alice", "scopes": ["render", "read"], "expires_at": "2027-03-20 04:29:04" }
+```
+
+Codes work once and expire after 10 minutes. A wrong or old code returns `401`, and too many wrong codes from one address return `429`. The key is a normal API key: it is listed in **Settings → API Keys**, where the user can delete it.
+
 ### Scopes and expiry
 
 Each key has one or more scopes:

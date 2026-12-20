@@ -1,4 +1,5 @@
 mod access;
+mod connect;
 mod editing;
 mod keys;
 mod projects;

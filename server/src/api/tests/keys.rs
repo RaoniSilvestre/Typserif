@@ -11,7 +11,7 @@ use crate::api::overrides::{self, ApiOverrides};
 
 async fn create(server: &TestServer, user: &str, request: Value) -> Result<Value, (StatusCode, String)> {
     let payload = Json(serde_json::from_value(request).unwrap());
-    create_key(State(server.state.clone()), server.jar(user), payload).await.map(|(_, Json(created))| created)
+    create_key(State(server.state.clone()), server.jar(user), payload).await.map(|(_, Json(created))| serde_json::to_value(created).unwrap())
 }
 
 #[tokio::test]

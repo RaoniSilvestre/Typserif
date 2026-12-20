@@ -10,9 +10,8 @@ use crate::{
     api::models::{ApiKeyView, CreateApiKeyRequest},
     AppState,
 };
-use crate::api::authentication::{effective_rate_limit, ApiScope};
-use crate::api::key_items::{self, checked_items};
-use crate::api::permissions::ApiPermissions;
+use crate::api::authentication::effective_rate_limit;
+use crate::api::new_key::{CreatedKey, KeyPlan};
 use crate::db::sql;
 
 fn get_user_id(jar: &SignedCookieJar) -> Option<String> {
@@ -23,48 +22,7 @@ pub fn hash_key(key: &str) -> String {
     crate::security::hashing::sha256_hex(key.as_bytes())
 }
 
-const MAX_NAME_LENGTH: usize = 100;
-const MAX_KEY_LIFETIME_DAYS: i64 = 3650;
-
-fn requested_scopes(requested: &Option<Vec<String>>, permissions: &ApiPermissions) -> Result<String, (StatusCode, String)> {
-    let Some(requested) = requested else {
-        return Ok(ApiScope::Render.as_str().to_string());
-    };
-    let mut scopes = Vec::new();
-    for name in requested {
-        let scope = ApiScope::parse(name).ok_or((StatusCode::BAD_REQUEST, format!("Unknown scope '{name}'")))?;
-        if !permissions.allows(scope) {
-            return Err((StatusCode::FORBIDDEN, format!("The '{}' scope is turned off on this server", scope.as_str())));
-        }
-        if !scopes.contains(&scope) {
-            scopes.push(scope);
-        }
-    }
-    if scopes.is_empty() {
-        return Err((StatusCode::BAD_REQUEST, "Choose at least one scope".to_string()));
-    }
-    Ok(scopes.iter().map(|scope| scope.as_str()).collect::<Vec<_>>().join(","))
-}
-
-fn expiry_from_days(days: Option<i64>) -> Result<Option<String>, (StatusCode, String)> {
-    match days {
-        None | Some(0) => Ok(None),
-        Some(days) if !(1..=MAX_KEY_LIFETIME_DAYS).contains(&days) => {
-            Err((StatusCode::BAD_REQUEST, format!("Expiry must be between 1 and {MAX_KEY_LIFETIME_DAYS} days")))
-        }
-        Some(days) => Ok(Some(crate::accounts::sessions::format_time(chrono::Utc::now() + chrono::TimeDelta::days(days)))),
-    }
-}
-
-fn clean_name(name: &str) -> Result<String, (StatusCode, String)> {
-    let name = name.trim();
-    if name.is_empty() || name.chars().count() > MAX_NAME_LENGTH || name.chars().any(char::is_control) {
-        return Err((StatusCode::BAD_REQUEST, format!("Key names are 1 to {MAX_NAME_LENGTH} characters on one line")));
-    }
-    Ok(name.to_string())
-}
-
-fn generate_api_key() -> String {
+pub fn generate_api_key() -> String {
     format!(
         "td_{}{}",
         Uuid::new_v4().to_string().replace("-", ""),
@@ -100,80 +58,13 @@ pub async fn create_key(
     State(state): State<AppState>,
     jar: SignedCookieJar,
     Json(payload): Json<CreateApiKeyRequest>,
-) -> Result<(StatusCode, Json<serde_json::Value>), (StatusCode, String)> {
+) -> Result<(StatusCode, Json<CreatedKey>), (StatusCode, String)> {
     let user_id = get_user_id(&jar)
         .ok_or((StatusCode::UNAUTHORIZED, "Not authenticated".to_string()))?;
 
-    let name = clean_name(&payload.name)?;
-
-    let limits = crate::api::limits::effective_limits(&state, &user_id).await;
-    if !limits.api_enabled {
-        return Err((StatusCode::FORBIDDEN, "API access is disabled for this account".to_string()));
-    }
-    if crate::api::limits::key_count(&state, &user_id).await >= limits.max_keys {
-        return Err((StatusCode::CONFLICT, format!("Maximum of {} API keys per account", limits.max_keys)));
-    }
-
-    let permissions = crate::api::permissions::for_user(&state, &user_id).await.map_err(crate::http::server_errors::hidden)?;
-    let scopes = requested_scopes(&payload.scopes, &permissions)?;
-    if payload.include_shared && !permissions.allow_shared {
-        return Err((StatusCode::FORBIDDEN, "Access to shared items is turned off on this server".to_string()));
-    }
-    let items = match payload.items {
-        Some(items) => Some(checked_items(&state, &user_id, items).await?),
-        None => None,
-    };
-    let expires_at = expiry_from_days(payload.expires_in_days)?;
-    let custom_rate_limit = match payload.rate_limit {
-        Some(limit) if limit < 1 || limit > limits.rate_limit => {
-            return Err((StatusCode::BAD_REQUEST, format!("Key rate limit must be between 1 and {}", limits.rate_limit)));
-        }
-        Some(limit) => limit,
-        None => 0,
-    };
-
-    let key = generate_api_key();
-    let hash = hash_key(&key);
-    let prefix = key[..11].to_string();
-    let id = Uuid::new_v4().to_string();
-    let now = chrono::Utc::now().to_rfc3339();
-
-    let mut transaction = state.db.begin().await.map_err(crate::http::server_errors::hidden)?;
-    sqlx::query(
-        sql("INSERT INTO api_keys (id, user_id, name, key_hash, key_prefix, created_at, rate_limit, scopes, expires_at, include_shared, limited_items) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)")
-    )
-    .bind(&id)
-    .bind(&user_id)
-    .bind(&name)
-    .bind(&hash)
-    .bind(&prefix)
-    .bind(&now)
-    .bind(custom_rate_limit)
-    .bind(&scopes)
-    .bind(&expires_at)
-    .bind(i64::from(payload.include_shared))
-    .bind(i64::from(items.is_some()))
-    .execute(&mut *transaction)
-    .await
-    .map_err(crate::http::server_errors::hidden)?;
-    if let Some(items) = &items {
-        key_items::store(&mut transaction, &id, items).await.map_err(crate::http::server_errors::hidden)?;
-    }
-    transaction.commit().await.map_err(crate::http::server_errors::hidden)?;
-
-    Ok((StatusCode::CREATED, Json(serde_json::json!({
-        "id": id,
-        "name": name,
-        "key": key,
-        "prefix": prefix,
-        "created_at": now,
-        "scopes": scopes,
-        "expires_at": expires_at,
-        "include_shared": i64::from(payload.include_shared),
-        "limited_items": i64::from(items.is_some()),
-        "custom_rate_limit": (custom_rate_limit > 0).then_some(custom_rate_limit),
-        "rate_limit": effective_rate_limit(custom_rate_limit, limits.rate_limit),
-    }))))
+    let plan = KeyPlan::checked(&state, &user_id, payload).await?;
+    let created = plan.create(&state, &user_id).await?;
+    Ok((StatusCode::CREATED, Json(created)))
 }
 
 pub async fn regenerate_key(
