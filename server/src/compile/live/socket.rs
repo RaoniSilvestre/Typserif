@@ -45,11 +45,19 @@ struct Connection {
     sent_pages_version: u64,
 }
 
-pub async fn run(socket: WebSocket, state: AppState, target: LiveTarget, viewer: Viewer, slot: ConnectionSlot, mut revoked: oneshot::Receiver<()>) {
+pub async fn run(
+    socket: WebSocket,
+    state: AppState,
+    target: LiveTarget,
+    viewer: Viewer,
+    slot: ConnectionSlot,
+    partial: bool,
+    mut revoked: oneshot::Receiver<()>,
+) {
     let (mut sender, mut receiver) = socket.split();
     let session = session::shared(&state, &target, &viewer);
     let states = session.subscribe();
-    let pages = PageDelivery::new(&target);
+    let pages = PageDelivery::new(&target, partial);
     let mut connection = Connection {
         state,
         target,

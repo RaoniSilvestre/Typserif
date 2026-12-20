@@ -32,6 +32,7 @@ pub struct PageDelivery {
     feed: PageFeed,
     sent: Option<Sent>,
     waiting: Option<Waiting>,
+    partial: bool,
 }
 
 impl Sent {
@@ -47,13 +48,16 @@ impl Sent {
 }
 
 impl PageDelivery {
-    pub fn new(target: &LiveTarget) -> Self {
+    pub fn new(target: &LiveTarget, partial: bool) -> Self {
+        let mut view = View::default();
+        view.want_whole(!partial);
         Self {
-            view: View::default(),
+            view,
             watcher: Watcher::new(shared_compiles::for_target(target).watched_pages()),
             feed: PageFeed::default(),
             sent: None,
             waiting: None,
+            partial,
         }
     }
 
@@ -78,7 +82,14 @@ impl PageDelivery {
         };
         let mut visible = self.view.visible(sent.pages.len());
         visible.truncate(PAGES_PER_BATCH);
-        let _ = sent.draw(viewer, &visible).await;
+        if self.partial {
+            let _ = sent.draw(viewer, &visible).await;
+        } else {
+            let every_page: Vec<usize> = (0..sent.pages.len()).collect();
+            while let Err(JobError::Busy) = sent.draw(viewer, &every_page).await {
+                tokio::time::sleep(BUSY_RETRY).await;
+            }
+        }
         let list = self.feed.start(&snapshot.pages, &visible);
         self.sent = Some(sent);
 
@@ -99,7 +110,7 @@ impl PageDelivery {
     }
 
     pub async fn want_whole(&mut self, viewer: &Viewer, whole: bool) -> PageBatch {
-        self.view.want_whole(whole);
+        self.view.want_whole(whole || !self.partial);
         self.next(viewer).await
     }
 

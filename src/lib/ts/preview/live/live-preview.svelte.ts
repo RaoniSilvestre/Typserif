@@ -48,7 +48,7 @@ const PX_PER_PT = 96 / 72;
 
 function socketUrl(target: LiveTarget) {
 	const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-	return `${protocol}//${window.location.host}/yjs/preview/${target.kind}/${encodeURIComponent(target.id)}`;
+	return `${protocol}//${window.location.host}/yjs/preview/${target.kind}/${encodeURIComponent(target.id)}?partial=1`;
 }
 
 export class LivePreview {

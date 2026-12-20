@@ -179,6 +179,8 @@ Send `X-Workspace: <team-id>` to use a team space. It applies to templates, pack
 
 Connect a WebSocket to `/yjs/preview/document/{id}` or `/yjs/preview/project/{id}` with `?token=<device-token>` to receive the compiled pages as they change. The access checks are the same as in the web editor, and revoking the device closes the connection.
 
+From 2.5.4, add `partial=1` to load large documents in parts. In an `update`, `hashes` is then `null` for pages that are not drawn yet, and `sizes` has the width and height of every page in points. Send `{ "type": "viewport", "pages": [12, 13] }` with the page numbers in view, or `{ "type": "whole", "wanted": true }` for every page. The pages follow in `more` messages, with `hashes` by page index, counted from 0. Without `partial=1`, every page is sent.
+
 ## Permissions
 
 Every response for a document or project includes the caller's `role`. Owners and editors can write; suggesters and viewers receive `403`.
