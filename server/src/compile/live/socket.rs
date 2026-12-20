@@ -21,12 +21,9 @@ use crate::compile::positions::{self, Caret};
 use crate::AppState;
 
 const PING_INTERVAL: Duration = Duration::from_secs(30);
-/// Pages out of view are sent once updates pause for this long...
 const OWED_PAGES_SETTLE: Duration = Duration::from_millis(400);
-/// ...or once they have waited this long, whichever comes first.
 const OWED_PAGES_MAX_WAIT: Duration = Duration::from_secs(5);
 
-/// Pages of the last delivered snapshot that the client has not received yet.
 struct OwedPages {
     since: Instant,
     due: Instant,
@@ -196,7 +193,6 @@ impl Connection {
         self.owed = Some(OwedPages { since, due });
     }
 
-    /// Sends the owed pages that `wanted` picks by index; the rest stay owed.
     async fn send_owed(&mut self, sender: &mut Sender, wanted: impl Fn(usize) -> bool) -> bool {
         let Some(pages) = self.sent_pages.clone().filter(|_| self.owed.is_some()) else {
             self.owed = None;

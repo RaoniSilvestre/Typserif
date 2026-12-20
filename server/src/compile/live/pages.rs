@@ -45,9 +45,6 @@ impl HeldPages {
         self.hashes.extend(hashes.into_iter().filter(|hash| is_page_hash(hash)).take(room));
     }
 
-    /// Pages the client lacks among those it can see. The other missing pages
-    /// are owed: `missing` hands them out later, so typing near the top of a
-    /// long document does not resend every reflowed page on each keystroke.
     pub fn deliver<'a>(&mut self, pages: &'a [Arc<PageEntry>], visible_pages: &[usize]) -> PageDelivery<'a> {
         let current: HashSet<&str> = pages.iter().map(|page| page.hash.as_str()).collect();
         self.hashes.retain(|hash| current.contains(hash.as_str()));
