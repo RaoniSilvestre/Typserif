@@ -18,7 +18,7 @@
 
 ## Improvements
 
-- Large documents load only the pages near the view, so decks with hundreds of slides open and scroll faster, started by oskardotglobal in #78 (ac713d7, a1bf464)
+- While you type, pages out of view are sent once you pause, so long documents respond faster, by oskardotglobal in #78 (ac713d7)
 - Large images no longer slow down drive thumbnails (398f4be)
 - Easier to read server logs (5b29e35)
 - The starter homepage links to Typserif MCP and the Discord (f0b0daf)
