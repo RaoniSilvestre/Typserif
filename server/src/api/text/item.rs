@@ -1,6 +1,9 @@
+use std::sync::atomic::{AtomicUsize, Ordering};
+
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 
+use super::place::utf16_offset;
 use super::problem::TextProblem;
 use crate::api::access::{self, Needed};
 use crate::api::authentication::ApiCaller;
@@ -11,10 +14,19 @@ use crate::desktop::devices::{notify_devices, DeviceEvent};
 use crate::drive::activity::{mark_document_edited, mark_project_edited, note_live_edit};
 use crate::drive::projects::decode_text_blob;
 use crate::drive::review_target::{project_of_file, ReviewTarget};
+use crate::realtime::app_presence::{self, AppEdit};
 use crate::realtime::live_documents::{self, TextChange};
+use crate::realtime::text_positions::TextPositions;
 use crate::AppState;
 
 const MAX_SAVE_ATTEMPTS: usize = 5;
+
+fn end_of_last_change(changes: &[TextChange]) -> usize {
+    let last_end = changes.iter().map(|change| change.end).max().unwrap_or_default();
+    let inserted: usize = changes.iter().map(|change| change.insert.len()).sum();
+    let removed: usize = changes.iter().map(|change| change.end - change.start).sum();
+    last_end + inserted - removed
+}
 
 pub struct TextItem {
     pub target: ReviewTarget,
@@ -93,6 +105,8 @@ impl TextItem {
             return Err((StatusCode::BAD_REQUEST, "Drawings cannot be changed as text").into_response());
         }
         crate::accounts::storage::ensure_room(state, &self.owner_id, added_bytes as i64).await.map_err(IntoResponse::into_response)?;
+        let edited_until = AtomicUsize::new(0);
+        let plan = |text: &str| plan(text).inspect(|changes| edited_until.store(end_of_last_change(changes), Ordering::Relaxed));
         let content = match live_documents::change_open_text(state, &self.room_id, &plan).await {
             Some(changed) => {
                 let content = changed.map_err(IntoResponse::into_response)?;
@@ -103,7 +117,22 @@ impl TextItem {
         };
         note_live_edit(&self.room_id, &caller.user_id);
         self.announce(state, caller).await;
-        Ok(decode_text_blob(&content))
+        let text = decode_text_blob(&content);
+        let cursor = TextPositions::new(&content).cursor(utf16_offset(&text, edited_until.load(Ordering::Relaxed)));
+        self.show_app(state, caller, cursor).await;
+        Ok(text)
+    }
+
+    async fn show_app(&self, state: &AppState, caller: &ApiCaller, cursor: Option<serde_json::Value>) {
+        let edit = AppEdit {
+            key_id: caller.key_id.clone(),
+            key_name: caller.key_name.clone(),
+            room_id: self.room_id.clone(),
+            project_id: self.project_id.clone(),
+            file_id: self.project_id.as_ref().map(|_| self.id().to_string()),
+            cursor,
+        };
+        app_presence::show_edit(state, edit).await;
     }
 
     async fn save_open(&self, state: &AppState, content: &[u8]) -> Result<(), Response> {
@@ -182,5 +211,18 @@ impl TextItem {
                 notify_devices(state, &self.owner_id, DeviceEvent::document(self.id())).await;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{end_of_last_change, TextChange};
+
+    #[test]
+    fn the_end_of_the_last_change_counts_earlier_changes() {
+        let change = |start, end, insert: &str| TextChange { start, end, insert: insert.to_string() };
+        assert_eq!(end_of_last_change(&[change(0, 3, "1"), change(8, 13, "3")]), 7);
+        assert_eq!(end_of_last_change(&[change(4, 4, "new")]), 7);
+        assert_eq!(end_of_last_change(&[]), 0);
     }
 }

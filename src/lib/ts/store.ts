@@ -29,6 +29,7 @@ export interface AwarenessUser {
     session?: string;
     activeFile?: string | null;
     isLocal?: boolean;
+    isApp?: boolean;
     mode?: EditingMode | null;
 }
 

@@ -24,6 +24,8 @@ Keys with the `edit` scope can create documents and projects, change their text 
 
 Changes merge into open documents, so people who are typing keep their work and see the change at once. Save a version first if you want an easy way back.
 
+When a key changes text, its name appears next to the people at the top of the editor, with a cursor at the change. It stays there for about a minute after the last change.
+
 ## Creating a document
 
 ```json

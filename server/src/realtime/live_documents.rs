@@ -39,6 +39,18 @@ pub async fn room(state: &AppState, room_id: &str) -> Option<Arc<RwLock<Awarenes
     state.live_documents.lock().await.get(room_id).cloned()
 }
 
+pub async fn open_rooms(state: &AppState, room_id: &str, project_id: Option<&str>) -> Vec<String> {
+    let Some(project_id) = project_id else {
+        return vec![room_id.to_string()];
+    };
+    let prefix = format!("project:{project_id}:");
+    let mut rooms: Vec<String> = state.live_documents.lock().await.keys().filter(|room| room.starts_with(&prefix)).cloned().collect();
+    if !rooms.iter().any(|room| room == room_id) {
+        rooms.push(room_id.to_string());
+    }
+    rooms
+}
+
 pub async fn live_text(state: &AppState, room_id: &str) -> Option<String> {
     let awareness = room(state, room_id).await?;
     let awareness = awareness.read().await;

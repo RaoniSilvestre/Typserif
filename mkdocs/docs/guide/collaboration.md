@@ -4,6 +4,8 @@
 
 Everyone who opens a document can work on it at the same moment. You see other people's changes as they type, their cursors in their own colors, and their profile pictures at the top of the editor. Hover over a picture to see who it is, whether they are editing, suggesting or viewing, and in a project which file they have open. Nothing gets overwritten: all changes are merged automatically.
 
+[Connected apps](mcp.md) that change the text appear there too, with a plug icon and the name you gave them. They stay for about a minute after their last change, and you can follow them like a person.
+
 A small badge on each picture shows whether that person is editing, suggesting or only viewing.
 
 ![A collaborator's picture with the suggesting badge](../assets/previews/editer_mode_indicators.png)

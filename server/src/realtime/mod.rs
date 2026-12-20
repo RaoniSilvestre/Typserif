@@ -1,3 +1,4 @@
+pub mod app_presence;
 pub mod connection;
 pub mod live_documents;
 pub mod presence;

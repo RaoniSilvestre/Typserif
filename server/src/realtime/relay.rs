@@ -1,8 +1,10 @@
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use tokio::sync::RwLock;
+use yrs::sync::awareness::AwarenessUpdateEntry;
 use yrs::sync::protocol::{Message, MessageReader, SyncMessage};
-use yrs::sync::Awareness;
+use yrs::sync::{Awareness, AwarenessUpdate};
 use yrs::updates::decoder::{Decode, DecoderV1};
 use yrs::updates::encoder::Encode;
 use yrs::{ReadTxn, Transact, Update};
@@ -38,6 +40,15 @@ pub fn forward_client_frame(state: &AppState, room_id: &str, frame: &[u8]) {
 pub fn publish_update(state: &AppState, room_id: &str, update: Vec<u8>) {
     if state.cluster.is_enabled() && !update.is_empty() {
         state.cluster.publish_room(room_id, &Message::Sync(SyncMessage::Update(update)).encode_v1());
+    }
+}
+
+pub async fn share_presence(state: &AppState, room_id: &str, client_id: u64, clock: u32, json: String) {
+    let entry = AwarenessUpdateEntry { clock, json };
+    let frame = Message::Awareness(AwarenessUpdate { clients: HashMap::from([(client_id, entry)]) }).encode_v1();
+    apply_remote_frame(state, room_id, &frame).await;
+    if state.cluster.is_enabled() {
+        state.cluster.publish_room(room_id, &frame);
     }
 }
 

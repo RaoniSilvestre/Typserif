@@ -1,7 +1,8 @@
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
+use serde_json::{json, Value};
 use yrs::updates::decoder::Decode;
 use yrs::updates::encoder::Encode;
-use yrs::{Assoc, Doc, IndexedSequence, OffsetKind, Options, StickyIndex, Transact, Update};
+use yrs::{Assoc, Doc, IndexScope, IndexedSequence, OffsetKind, Options, StickyIndex, Transact, Update};
 
 use super::live_documents::TEXT_NAME;
 
@@ -35,6 +36,15 @@ impl TextPositions {
         let start = text.sticky_index(&mut transaction, from, start_association)?;
         let end = text.sticky_index(&mut transaction, to, Assoc::Before)?;
         Some(Anchors { start: BASE64.encode(start.encode_v1()), end: BASE64.encode(end.encode_v1()) })
+    }
+
+    pub fn cursor(&self, at: u32) -> Option<Value> {
+        let text = self.doc.get_or_insert_text(TEXT_NAME);
+        let position = text.sticky_index(&mut self.doc.transact_mut(), at, Assoc::Before)?;
+        Some(match position.scope() {
+            IndexScope::Relative(id) => json!({ "item": { "client": id.client, "clock": id.clock }, "assoc": -1 }),
+            _ => json!({ "tname": TEXT_NAME, "assoc": -1 }),
+        })
     }
 
     pub fn resolve(&self, start: &str, end: &str) -> Option<(u32, u32)> {
@@ -78,6 +88,14 @@ mod tests {
         let anchors = TextPositions::new(&before).anchors(4, 7).unwrap();
         let after = merge_text_into_blob(Some(&before), "zero one two three");
         assert_eq!(TextPositions::new(&after).resolve(&anchors.start, &anchors.end), Some((9, 12)));
+    }
+
+    #[test]
+    fn cursors_point_at_the_text_before_them() {
+        let positions = positions("text");
+        assert!(positions.cursor(4).unwrap()["item"]["clock"].is_u64());
+        assert_eq!(positions.cursor(0).unwrap()["tname"], "typst");
+        assert!(positions.cursor(9).is_none());
     }
 
     #[test]

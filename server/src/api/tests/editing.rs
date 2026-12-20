@@ -74,6 +74,13 @@ async fn edits_reach_open_documents_and_the_database() {
     assert_eq!(status, StatusCode::OK, "{answer}");
     assert_eq!(live_documents::live_text(&server.state, &room).await.unwrap(), "one 2");
     assert_eq!(decode_text_blob(&stored_content(&server.state, &id).await.unwrap()), "one 2");
+
+    let open_document = live_documents::room(&server.state, &room).await.unwrap();
+    let open_document = open_document.read().await;
+    let shown: Vec<serde_json::Value> = open_document.clients().values().map(|state| serde_json::from_str(state).unwrap()).collect();
+    let app = shown.iter().find(|state| state["user"]["isApp"] == true).unwrap();
+    assert_eq!(app["user"]["name"], "Robot");
+    assert!(app["cursor"]["head"]["item"]["clock"].is_u64());
 }
 
 #[tokio::test]
