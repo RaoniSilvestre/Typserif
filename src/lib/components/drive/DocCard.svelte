@@ -6,7 +6,7 @@
     import StarButton from '#lib/components/drive/stars/StarButton.svelte';
     import SelectCheckbox from './SelectCheckbox.svelte';
     import ExportMenuItems from './ExportMenuItems.svelte';
-    import type { ItemSelection } from '#lib/ts/drive/selection.svelte';
+    import { selectionKey, type ItemSelection } from '#lib/ts/drive/selection.svelte';
 
     let { doc, activeMenu, setActiveMenu, openInfo, openRename, shareItem, deleteDoc, duplicateDoc = undefined, readOnly = false, canShare = false, selection = undefined }: {
         doc: any;
@@ -46,7 +46,7 @@
     class="bg-[var(--color-surface)] rounded-lg shadow-sm border border-[var(--color-line)] flex flex-col hover:border-[var(--color-accent)] transition relative group cursor-pointer overflow-visible {activeMenu === doc.id ? 'z-30' : ''} {selection?.selected ? 'ring-2 ring-[var(--color-accent)] border-[var(--color-accent)]' : ''}"
     role="button"
     tabindex="0"
-    data-drive-item
+    data-drive-item={selectionKey('document', doc.id)}
     onclick={(event) => { if (selection?.click(event)) return; goto(openUrl); }}
     onkeydown={(e) => e.key === 'Enter' && goto(openUrl)}
     draggable="true"

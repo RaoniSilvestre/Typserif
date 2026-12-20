@@ -84,6 +84,7 @@ Images, fonts, PDFs and other files you upload appear alongside your documents. 
 Select items to delete, move or star them together.
 
 - Hover over an item and tick its checkbox, or hold ++ctrl++ (++cmd++ on a Mac) and click it.
+- Press the mouse button on an empty spot and drag a box over the items. The page scrolls when you reach its top or bottom edge. Hold ++ctrl++ or ++shift++ while you start to add to what is already selected, and press ++esc++ to cancel. In the list view, start beside or below the list. Dragging an item itself still moves it.
 - Hold ++shift++ and click to select everything between the last item you picked and this one.
 - While anything is selected, clicking an item adds it to the selection or removes it instead of opening it.
 - ++ctrl+a++ selects everything in the folder. ++esc++ or clicking an empty spot clears the selection.

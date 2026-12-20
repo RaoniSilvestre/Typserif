@@ -9,7 +9,7 @@
     import StarButton from '#lib/components/drive/stars/StarButton.svelte';
     import ReplaceFileButton from './ReplaceFileButton.svelte';
     import SelectCheckbox from './SelectCheckbox.svelte';
-    import type { ItemSelection } from '#lib/ts/drive/selection.svelte';
+    import { entryKey, type ItemSelection } from '#lib/ts/drive/selection.svelte';
 
     type RenameType = 'document' | 'folder' | 'file' | 'project';
 
@@ -126,7 +126,7 @@
         <div
             role="row"
             tabindex="0"
-            data-drive-item
+            data-drive-item={entryKey(entry)}
             aria-selected={selection?.selected}
             draggable={!readOnly && !isFolder}
             ondragstart={(e) => startDrag(e, entry)}

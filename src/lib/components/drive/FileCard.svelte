@@ -5,7 +5,7 @@
     import { fileDataUrl } from '#lib/ts/drive/item-info';
     import ReplaceFileButton from './ReplaceFileButton.svelte';
     import SelectCheckbox from './SelectCheckbox.svelte';
-    import type { ItemSelection } from '#lib/ts/drive/selection.svelte';
+    import { selectionKey, type ItemSelection } from '#lib/ts/drive/selection.svelte';
 
     let { file, deleteFile, openRename, openPreview, openInfo = undefined, onReplaced = undefined, readOnly = false, selection = undefined }: {
         file: any;
@@ -44,7 +44,7 @@
     class="bg-[var(--color-surface)] rounded-lg shadow-sm border border-[var(--color-line)] flex flex-col transition relative group {isFont ? 'cursor-default' : 'hover:border-[var(--color-accent)] cursor-pointer'} {selection?.selected ? 'ring-2 ring-[var(--color-accent)] border-[var(--color-accent)]' : ''}"
     role="button"
     tabindex="0"
-    data-drive-item
+    data-drive-item={selectionKey('file', file.id)}
     onclick={(event) => { if (selection?.click(event)) return; handleOpen(); }}
     onkeydown={(e) => e.key === 'Enter' && handleOpen()}
     draggable="true"

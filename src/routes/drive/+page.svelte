@@ -1,7 +1,7 @@
 <script lang="ts">
     import { brandingStore } from '#lib/ts/themes/branding';
     import { goto } from '$app/navigation';
-    import { onMount, untrack } from 'svelte';
+    import { onDestroy, onMount, untrack } from 'svelte';
     import { page } from '$app/state';
     import { userStore } from '#lib/ts/account/auth';
     import Icon from '@iconify/svelte/dist/OfflineIcon.svelte';
@@ -49,6 +49,8 @@
     import GitImportModal from '#lib/components/git/GitImportModal.svelte';
     import ZipImportModal from '#lib/components/drive/ZipImportModal.svelte';
     import { DriveSelection, entryKey, selectionKey } from '#lib/ts/drive/selection.svelte';
+    import { DragSelect } from '#lib/ts/drive/drag-select.svelte';
+    import SelectionBox from '#lib/components/drive/SelectionBox.svelte';
     import { isMovable, itemEndpoint, moveEntries } from '#lib/ts/drive/bulk';
     import { announceDeleted, announceMoved, announceRenamed, canUndoDelete, movedItems } from '#lib/ts/drive/undo';
     import { importWithPandoc, uploadToDrive } from '#lib/ts/drive/uploads';
@@ -482,6 +484,8 @@
     }
 
     const selection = new DriveSelection();
+    const dragSelect = new DragSelect(selection, () => (activeMenu = null));
+    onDestroy(dragSelect.stop);
 
     let selectionEnabled = $derived(!inStarred && !inSharedDrive && !browsingSharedFolder && canChangeWorkspace && contentSearchText === null);
     let orderedEntries = $derived<DriveEntry[]>(
@@ -501,7 +505,10 @@
         inSharedDrive;
         inStarred;
         $activeTeamStore;
-        untrack(() => selection.clear());
+        untrack(() => {
+            dragSelect.stop();
+            selection.clear();
+        });
     });
 
     $effect(() => {
@@ -522,6 +529,10 @@
             e.preventDefault();
             selection.selectAll(orderedEntries.map(entryKey));
         }
+    }
+
+    function startDragSelect(e: PointerEvent) {
+        if (selectionEnabled) dragSelect.press(e, e.currentTarget as HTMLElement);
     }
 
     function clearSelectionOnBackground(e: MouseEvent) {
@@ -618,7 +629,10 @@
         <input type="file" bind:this={fileInput} accept="image/*,font/*,.typ,.tex,.excalidraw,.ttf,.otf,.pdf,application/pdf" multiple onchange={handleFileUpload} class="hidden" />
         <input type="file" bind:this={importFileInput} accept=".docx,.tex,.md,.html" onchange={handleImportUpload} class="hidden" />
 
-        <main class="flex-1 min-w-0 overflow-y-auto px-6 lg:px-10 py-6 {selection.active ? 'pb-24' : ''}" onclick={clearSelectionOnBackground} role="presentation">
+        <main class="relative flex-1 min-w-0 overflow-y-auto px-6 lg:px-10 py-6 {selection.active ? 'pb-24' : ''} {dragSelect.box ? 'select-none' : ''}" onclick={clearSelectionOnBackground} onpointerdown={startDragSelect} role="presentation">
+            {#if dragSelect.box}
+                <SelectionBox box={dragSelect.box} />
+            {/if}
             <DriveHeader
                 title={headerTitle}
                 {folderPath}
