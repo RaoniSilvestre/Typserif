@@ -57,7 +57,6 @@
 
 	let live = $state.raw<LivePreview | null>(null);
 	let svgs = $derived(live?.svgs ?? []);
-	let pageSizes = $derived(live?.sizes ?? []);
 	let errors = $derived(live?.errors ?? []);
 	let draftsActive = $state(false);
 	let initialized = $state(false);
@@ -304,7 +303,6 @@
 		<div class="{isViewer || $layoutModeStore === 'preview' ? 'w-full' : 'w-full md:w-0 md:flex-[var(--preview-grow)_1_0%]'} min-w-0 relative bg-[var(--color-surface)] min-h-[50%] md:min-h-0 flex flex-col" data-focus-hidden>
 			<Preview
 				{svgs}
-				sizes={pageSizes}
 				{jumpTo}
 				caret={typingInPreview ? typing.caret : null}
 				selection={typingInPreview ? typing.selection : []}
@@ -320,7 +318,7 @@
 		{/if}
 
 		{#if previewPoppedOut}
-			<PreviewWindowHost {svgs} sizes={pageSizes} {errors} {jumpTo} title={documentTitle} onPageClick={syncCursorToPreview} />
+			<PreviewWindowHost {svgs} {errors} {jumpTo} title={documentTitle} onPageClick={syncCursorToPreview} />
 		{/if}
 
 		{#if $commentsSidebarOpen}

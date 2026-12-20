@@ -1,9 +1,8 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
 
 use super::inputs::Drafts;
-use super::pages::PageSize;
 use crate::compile::compiler::{ClickTarget, DocumentStats, PagePoint};
 use crate::compile::handlers::Diagnostic;
 use crate::compile::page_marks::{MarkPosition, MarkRequest};
@@ -16,7 +15,6 @@ use crate::compile::speaker_notes::Note;
 pub enum ClientMessage {
     Known { hashes: Vec<String> },
     Viewport { pages: Vec<usize> },
-    Whole { wanted: bool },
     Drafts { files: Option<Drafts> },
     Refresh,
     Jump { seq: u64, path: Option<String>, offset: usize },
@@ -32,9 +30,7 @@ pub enum ServerMessage<'a> {
         version: u64,
         entrypoint: &'a str,
         #[serde(skip_serializing_if = "Option::is_none")]
-        hashes: Option<Vec<Option<&'a str>>>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        sizes: Option<Vec<Option<PageSize>>>,
+        hashes: Option<Vec<&'a str>>,
         pages: HashMap<&'a str, &'a str>,
         #[serde(skip_serializing_if = "Option::is_none")]
         stats: Option<&'a DocumentStats>,
@@ -46,7 +42,6 @@ pub enum ServerMessage<'a> {
     },
     More {
         version: u64,
-        hashes: BTreeMap<usize, &'a str>,
         pages: HashMap<&'a str, &'a str>,
     },
     Jump {

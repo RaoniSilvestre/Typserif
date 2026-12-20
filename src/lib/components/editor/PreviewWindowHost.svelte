@@ -10,19 +10,16 @@
 		type PreviewJump,
 		type PreviewWindowMessage
 	} from '#lib/ts/preview/window';
-	import { needWholePreview } from '#lib/ts/preview/preview-controls';
-	import type { Diagnostic, PagePoint, PageSize } from '#lib/ts/preview/typst-api';
+	import type { Diagnostic, PagePoint } from '#lib/ts/preview/typst-api';
 
 	let {
 		svgs,
-		sizes,
 		errors,
 		jumpTo,
 		title,
 		onPageClick
 	}: {
 		svgs: string[];
-		sizes: (PageSize | null)[];
 		errors: Diagnostic[];
 		jumpTo: PreviewJump | null;
 		title: string;
@@ -38,7 +35,7 @@
 	}
 
 	function sendPages() {
-		send({ type: 'pages', svgs: $state.snapshot(svgs), sizes: $state.snapshot(sizes) });
+		send({ type: 'pages', svgs: $state.snapshot(svgs) });
 	}
 
 	function sendErrors() {
@@ -84,14 +81,12 @@
 	});
 
 	onMount(() => {
-		const releasePreview = needWholePreview();
 		const end = () => send({ type: 'end' });
 		window.addEventListener('pagehide', end);
 		previewWindow = window.open(previewWindowUrl(session), previewWindowName(session), 'popup,width=900,height=1000');
 		if (!previewWindow) previewWindowStore.set(false);
 
 		return () => {
-			releasePreview();
 			window.removeEventListener('pagehide', end);
 			end();
 			channel.close();

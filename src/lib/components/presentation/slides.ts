@@ -1,7 +1,7 @@
 import { get } from 'svelte/store';
 import type { SpeakerNote } from '#lib/ts/preview/typst-api';
 import { safeSvg } from '#lib/ts/preview/safe-svg';
-import { needWholePreview, previewCompleteStore, previewSvgsStore } from '#lib/ts/preview/preview-controls';
+import { previewSvgsStore } from '#lib/ts/preview/preview-controls';
 
 export interface Slide {
 	markup: string;
@@ -32,31 +32,11 @@ export function slidesFromPublished(published: PublishedSlide[]): Slide[] {
 	});
 }
 
-export function followSlides(notes: (SpeakerNote | null)[], show: (slides: Slide[]) => void) {
-	const releasePreview = needWholePreview();
-	let shownSvgs: string[] = [];
-	let slides: Slide[] = [];
-	let isComplete = false;
-	let stopFollowing = () => {};
-
-	stopFollowing = previewSvgsStore.subscribe((svgs) => {
-		if (isComplete) return;
-		slides = svgs.map((svg, index) => {
-			if (slides[index] && shownSvgs[index] === svg) return slides[index];
-			const markup = safeSvg(svg);
-			return { markup, aspectRatio: aspectRatioOf(markup), note: notes[index] ?? null };
-		});
-		shownSvgs = svgs;
-		show(slides);
-		isComplete = get(previewCompleteStore);
-		if (isComplete) stopFollowing();
+export function collectSlides(notes: (SpeakerNote | null)[] = []): Slide[] {
+	return get(previewSvgsStore).map((svg, index) => {
+		const markup = safeSvg(svg);
+		return { markup, aspectRatio: aspectRatioOf(markup), note: notes[index] ?? null };
 	});
-	if (isComplete) stopFollowing();
-
-	return () => {
-		stopFollowing();
-		releasePreview();
-	};
 }
 
 function twoDigits(value: number) {

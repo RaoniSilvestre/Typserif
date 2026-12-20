@@ -27,7 +27,7 @@ pub async fn document_preview(
 ) -> Response {
     let (user_id, device_token_id) = socket_user(&state, &jar, &params).await;
     let role = access::document_role(&state, &document_id, &user_id).await.map(|(_, role)| role);
-    open(ws, state, LiveTarget::Document(document_id), user_id, device_token_id, role, login, &client, accepts_partial(&params))
+    open(ws, state, LiveTarget::Document(document_id), user_id, device_token_id, role, login, &client)
 }
 
 pub async fn project_preview(
@@ -41,11 +41,7 @@ pub async fn project_preview(
 ) -> Response {
     let (user_id, device_token_id) = socket_user(&state, &jar, &params).await;
     let role = access::project_access(&state, &project_id, &user_id).await.map(|(_, role)| role);
-    open(ws, state, LiveTarget::Project(project_id), user_id, device_token_id, role, login, &client, accepts_partial(&params))
-}
-
-fn accepts_partial(params: &HashMap<String, String>) -> bool {
-    params.get("partial").is_some_and(|value| value == "1")
+    open(ws, state, LiveTarget::Project(project_id), user_id, device_token_id, role, login, &client)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -58,7 +54,6 @@ fn open(
     role: Option<AccessRole>,
     login: ConnectionLogin,
     client: &ClientInfo,
-    partial: bool,
 ) -> Response {
     let Some(role) = role else {
         return access::forbidden().into_response();
@@ -80,7 +75,7 @@ fn open(
     let viewer = Viewer { user_id, role, grants: login.grants, compile_owner };
     ws.max_message_size(MAX_CLIENT_MESSAGE_BYTES).on_upgrade(move |websocket| async move {
         let session = access::register_session(&state, target.resource(), live_client).await;
-        socket::run(websocket, state.clone(), target, viewer, slot, partial, session.revoked).await;
+        socket::run(websocket, state.clone(), target, viewer, slot, session.revoked).await;
         access::unregister_session(&state, &session.resource, session.session_id).await;
     })
 }

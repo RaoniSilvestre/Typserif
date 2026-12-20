@@ -6,7 +6,7 @@
 	import SlideStage from './presentation/SlideStage.svelte';
 	import SlideOverview from './presentation/SlideOverview.svelte';
 	import SpeakerView from './presentation/SpeakerView.svelte';
-	import { followSlides, type Slide } from './presentation/slides';
+	import { collectSlides, type Slide } from './presentation/slides';
 	import {
 		audienceSlides,
 		audienceUrl,
@@ -36,7 +36,7 @@
 	const previousKeys = ['arrowleft', 'arrowup', 'pageup', 'backspace'];
 
 	let container = $state<HTMLDivElement | null>(null);
-	let slides = $state.raw<Slide[]>([]);
+	let slides = $state<Slide[]>([]);
 	let currentSlide = $state(0);
 	let tool = $state<DrawingTool>('laser');
 	let color = $state('#ef4444');
@@ -183,19 +183,10 @@
 		audienceWindow = window.open(audienceUrl(session), audienceWindowName, 'popup,width=1280,height=720');
 	}
 
-	function sendSlides() {
-		send({ type: 'slides', slides: audienceSlides($state.snapshot(slides)) });
-	}
-
-	function showSlides(loaded: Slide[]) {
-		slides = loaded;
-		if (audienceConnected) sendSlides();
-	}
-
 	function handleAudienceMessage(message: AudienceMessage) {
 		if (message.type === 'hello') {
 			audienceConnected = true;
-			sendSlides();
+			send({ type: 'slides', slides: audienceSlides($state.snapshot(slides)) });
 			sendState();
 			sendLaser();
 		} else if (message.type === 'key') {
@@ -217,8 +208,7 @@
 	});
 
 	onMount(() => {
-		if (initialSlides) slides = initialSlides;
-		const stopFollowing = initialSlides ? () => {} : followSlides(get(speakerNotesStore), showSlides);
+		slides = initialSlides ?? collectSlides(get(speakerNotesStore));
 
 		const timer = window.setInterval(() => {
 			if (!timerPaused) elapsedSeconds += 1;
@@ -236,7 +226,6 @@
 		}
 
 		return () => {
-			stopFollowing();
 			window.clearInterval(timer);
 			window.clearTimeout(hideControlsTimeout);
 			document.removeEventListener('fullscreenchange', handleFullscreenChange);

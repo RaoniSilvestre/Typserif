@@ -19,12 +19,9 @@ export interface SpeakerNote {
 	svg?: string;
 }
 
-export type PageSize = { width: number; height: number };
-
 export interface PreviewPages {
 	svgs: string[];
 	hashes: string[];
-	sizes: (PageSize | null)[];
 }
 
 export interface PagePoint {

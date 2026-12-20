@@ -6,14 +6,13 @@
 	import { onDestroy, untrack } from 'svelte';
 	import { previewPagesStore, previewRequestStore, previewSvgsStore, setZoom } from '#lib/ts/preview/preview-controls';
 	import { currentPage, fittingZoom, scrollToPage } from '#lib/ts/preview/preview-navigation';
-	import type { Caret, PagePoint, PageSize, SelectionBox } from '#lib/ts/preview/typst-api';
+	import type { Caret, PagePoint, SelectionBox } from '#lib/ts/preview/typst-api';
 	import PageMarkOverlay from './preview/PageMarkOverlay.svelte';
 	import type { PageMark } from '#lib/ts/preview/live/page-marks.svelte';
 	import type { PageGesture } from '#lib/ts/preview/live/preview-typing.svelte';
 
 	let {
 		svgs = [],
-		sizes = [],
 		jumpTo = null,
 		caret = null,
 		selection = [],
@@ -25,7 +24,6 @@
 		onVisiblePages
 	}: {
 		svgs?: string[];
-		sizes?: (PageSize | null)[];
 		jumpTo?: (PagePoint & { seq: number }) | null;
 		caret?: Caret | null;
 		selection?: SelectionBox[];
@@ -46,7 +44,7 @@
 
 	let pages = $derived.by(() => {
 		void preparedRevision;
-		shownPages = renderer.show(svgs, sizes, (pageNumber) => nearPages.has(pageNumber), shownPages);
+		shownPages = renderer.show(svgs, (pageNumber) => nearPages.has(pageNumber), shownPages);
 		return shownPages;
 	});
 

@@ -13,20 +13,6 @@ export const previewPagesStore = writable({ current: 0, total: 0 });
 export const previewSvgsStore = writable<string[]>([]);
 export const previewRequestStore = writable<(PreviewRequest & { sequence: number }) | null>(null);
 
-export const wholePreviewStore = writable(false);
-export const previewCompleteStore = writable(true);
-
-let wholePreviewUsers = 0;
-
-export function needWholePreview() {
-    wholePreviewUsers += 1;
-    wholePreviewStore.set(true);
-    return () => {
-        wholePreviewUsers -= 1;
-        wholePreviewStore.set(wholePreviewUsers > 0);
-    };
-}
-
 let requestCount = 0;
 
 export function requestPreview(request: PreviewRequest) {

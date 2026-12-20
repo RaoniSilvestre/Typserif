@@ -84,7 +84,6 @@
 	let openTabs = $state<string[]>([]);
 	let live = $state.raw<LivePreview | null>(null);
 	let svgs = $derived(live?.svgs ?? []);
-	let pageSizes = $derived(live?.sizes ?? []);
 	let errors = $derived(live?.errors ?? []);
 	let draftsActive = $state(false);
 	let showPublish = $state(false);
@@ -688,7 +687,6 @@
 				{:else}
 					<Preview
 						{svgs}
-						sizes={pageSizes}
 						{jumpTo}
 						caret={typingInPreview ? typing.caret : null}
 						selection={typingInPreview ? typing.selection : []}
@@ -705,7 +703,7 @@
 		{/if}
 
 		{#if previewPoppedOut}
-			<PreviewWindowHost {svgs} sizes={pageSizes} {errors} {jumpTo} title={projectName} onPageClick={syncCursorToPreview} />
+			<PreviewWindowHost {svgs} {errors} {jumpTo} title={projectName} onPageClick={syncCursorToPreview} />
 		{/if}
 
 		{#if $commentsSidebarOpen}

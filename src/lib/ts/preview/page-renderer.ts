@@ -1,5 +1,6 @@
 import { safeSvgElement } from './safe-svg';
-import type { PageSize } from './typst-api';
+
+export type PageSize = { width: number; height: number };
 
 export type ShownPage = { key: string; raw: string; element: SVGSVGElement | null; size: PageSize | null };
 
@@ -22,13 +23,13 @@ export class PageRenderer {
 	private nextId = 0;
 
 	hasAll(rawPages: string[]) {
-		return rawPages.every((raw) => !raw || this.prepared.has(raw));
+		return rawPages.every((raw) => this.prepared.has(raw));
 	}
 
 	prepareSome(rawPages: string[], hasTime: () => boolean) {
 		let preparedCount = 0;
 		for (const raw of rawPages) {
-			if (!raw || this.prepared.has(raw)) continue;
+			if (this.prepared.has(raw)) continue;
 			if (preparedCount > 0 && !hasTime()) break;
 			this.prepare(raw);
 			preparedCount++;
@@ -36,14 +37,13 @@ export class PageRenderer {
 		return preparedCount;
 	}
 
-	show(rawPages: string[], sizes: (PageSize | null)[], isNear: (pageNumber: number) => boolean, previous: ShownPage[]): ShownPage[] {
+	show(rawPages: string[], isNear: (pageNumber: number) => boolean, previous: ShownPage[]): ShownPage[] {
 		const occurrences = new Map<string, number>();
 		const shown = rawPages.map((raw, index) => {
-			const size = sizes[index] ?? null;
-			const ready = raw !== '' && (this.prepared.has(raw) || isNear(index + 1));
-			if (!ready && previous[index]) return { ...previous[index], key: previous[index].key.split(':')[0], size: size ?? previous[index].size };
+			const ready = this.prepared.has(raw) || isNear(index + 1);
+			if (!ready && previous[index]) return { ...previous[index], key: previous[index].key.split(':')[0] };
 			const page = ready ? this.prepare(raw) : null;
-			return { key: page ? String(page.id) : `blank-${index}`, raw, element: page?.element ?? null, size: size ?? page?.size ?? pageSize(raw) };
+			return { key: page ? String(page.id) : `blank-${index}`, raw, element: page?.element ?? null, size: page?.size ?? pageSize(raw) };
 		});
 		for (const page of shown) {
 			const occurrence = occurrences.get(page.key) ?? 0;

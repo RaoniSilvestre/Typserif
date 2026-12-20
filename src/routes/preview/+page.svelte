@@ -12,12 +12,11 @@
 		type PreviewJump,
 		type PreviewWindowMessage
 	} from '#lib/ts/preview/window';
-	import type { Diagnostic, PagePoint, PageSize } from '#lib/ts/preview/typst-api';
+	import type { Diagnostic, PagePoint } from '#lib/ts/preview/typst-api';
 
 	const session = page.url.searchParams.get('session');
 
 	let svgs = $state<string[]>([]);
-	let sizes = $state<(PageSize | null)[]>([]);
 	let errors = $state<Diagnostic[]>([]);
 	let jumpTo = $state<PreviewJump | null>(null);
 	let title = $state('');
@@ -32,10 +31,8 @@
 
 	function handleMessage(message: EditorMessage) {
 		connected = true;
-		if (message.type === 'pages') {
-			sizes = message.sizes;
-			svgs = message.svgs;
-		} else if (message.type === 'errors') errors = message.errors;
+		if (message.type === 'pages') svgs = message.svgs;
+		else if (message.type === 'errors') errors = message.errors;
 		else if (message.type === 'jump') jumpTo = message.jump;
 		else if (message.type === 'title') title = message.title;
 		else if (message.type === 'zoom') {
@@ -89,7 +86,7 @@
 		<div class="absolute right-4 top-3 z-10 rounded-lg bg-[var(--color-surface-muted)] p-1 shadow-md">
 			<PreviewControls />
 		</div>
-		<Preview {svgs} {sizes} {jumpTo} onPageClick={handlePageClick} />
+		<Preview {svgs} {jumpTo} onPageClick={handlePageClick} />
 		<ErrorBanner {errors} />
 	{/if}
 </div>

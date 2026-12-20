@@ -5,12 +5,12 @@ use axum::extract::ws::{Message, WebSocket};
 use futures_util::stream::SplitSink;
 use futures_util::{SinkExt, StreamExt};
 use tokio::sync::{oneshot, watch};
+use tokio::time::Instant;
 
 use super::inputs::Drafts;
 use super::connection_limits::ConnectionSlot;
 use super::messages::{ClientMessage, ServerMessage};
-use super::page_delivery::PageDelivery;
-use super::page_feed::PageBatch;
+use super::pages::{HeldPages, PageEntry};
 use super::session::{self, CompileSession, PreviewState, Snapshot};
 use super::thumbnails::sleep_until;
 use super::{changes, LiveTarget, Viewer};
@@ -21,6 +21,16 @@ use crate::compile::positions::{self, Caret};
 use crate::AppState;
 
 const PING_INTERVAL: Duration = Duration::from_secs(30);
+/// Pages out of view are sent once updates pause for this long...
+const OWED_PAGES_SETTLE: Duration = Duration::from_millis(400);
+/// ...or once they have waited this long, whichever comes first.
+const OWED_PAGES_MAX_WAIT: Duration = Duration::from_secs(5);
+
+/// Pages of the last delivered snapshot that the client has not received yet.
+struct OwedPages {
+    since: Instant,
+    due: Instant,
+}
 
 struct Cursor {
     path: Option<String>,
@@ -38,26 +48,20 @@ struct Connection {
     session: Arc<CompileSession>,
     has_drafts: bool,
     states: watch::Receiver<PreviewState>,
-    pages: PageDelivery,
+    held: HeldPages,
+    visible: Vec<usize>,
     cursor: Option<Cursor>,
     marks: Vec<MarkRequest>,
     sent_version: u64,
     sent_pages_version: u64,
+    sent_pages: Option<Arc<Vec<Arc<PageEntry>>>>,
+    owed: Option<OwedPages>,
 }
 
-pub async fn run(
-    socket: WebSocket,
-    state: AppState,
-    target: LiveTarget,
-    viewer: Viewer,
-    slot: ConnectionSlot,
-    partial: bool,
-    mut revoked: oneshot::Receiver<()>,
-) {
+pub async fn run(socket: WebSocket, state: AppState, target: LiveTarget, viewer: Viewer, slot: ConnectionSlot, mut revoked: oneshot::Receiver<()>) {
     let (mut sender, mut receiver) = socket.split();
     let session = session::shared(&state, &target, &viewer);
     let states = session.subscribe();
-    let pages = PageDelivery::new(&target, partial);
     let mut connection = Connection {
         state,
         target,
@@ -66,11 +70,14 @@ pub async fn run(
         session,
         has_drafts: false,
         states,
-        pages,
+        held: HeldPages::default(),
+        visible: Vec::new(),
         cursor: None,
         marks: Vec::new(),
         sent_version: 0,
         sent_pages_version: 0,
+        sent_pages: None,
+        owed: None,
     };
     let mut ping = tokio::time::interval(PING_INTERVAL);
     ping.tick().await;
@@ -91,9 +98,8 @@ pub async fn run(
                 Some(Ok(Message::Close(_))) | Some(Err(_)) | None => break,
                 Some(Ok(_)) => {}
             },
-            _ = sleep_until(connection.pages.due()) => {
-                let batch = connection.pages.next(&connection.viewer).await;
-                if !connection.send_batch(batch, &mut sender).await {
+            _ = sleep_until(connection.owed.as_ref().map(|owed| owed.due)) => {
+                if !connection.send_owed(&mut sender, |_| true).await {
                     break;
                 }
             }
@@ -153,18 +159,20 @@ impl Connection {
         self.sent_version = snapshot.version;
         let pages_changed = snapshot.pages_version != self.sent_pages_version;
         self.sent_pages_version = snapshot.pages_version;
-        let (hashes, sizes, pages) = if pages_changed {
-            let list = self.pages.start(&self.viewer, &snapshot).await;
-            (Some(list.hashes), list.sizes, list.svgs)
-        } else {
-            (None, None, Default::default())
+        let delivery = pages_changed.then(|| self.held.deliver(&snapshot.pages, &self.visible));
+        let (hashes, visible, owes_more) = match delivery {
+            Some(delivery) => (Some(delivery.hashes), delivery.visible, delivery.owes_more),
+            None => (None, Default::default(), false),
         };
+        if pages_changed {
+            self.sent_pages = Some(snapshot.pages.clone());
+            self.owe_pages(owes_more);
+        }
         let update = ServerMessage::Update {
             version: snapshot.version,
             entrypoint: &snapshot.entrypoint,
             hashes,
-            sizes,
-            pages,
+            pages: visible,
             stats: snapshot.stats.as_ref(),
             notes: snapshot.notes.as_ref(),
             errors: &snapshot.errors,
@@ -177,8 +185,28 @@ impl Connection {
         self.send_marks(&snapshot, sender).await
     }
 
-    async fn send_batch(&self, batch: PageBatch, sender: &mut Sender) -> bool {
-        batch.is_empty() || send(sender, ServerMessage::More { version: self.sent_version, hashes: batch.hashes(), pages: batch.svgs() }).await
+    fn owe_pages(&mut self, owes_more: bool) {
+        if !owes_more {
+            self.owed = None;
+            return;
+        }
+        let now = Instant::now();
+        let since = self.owed.as_ref().map_or(now, |owed| owed.since);
+        let due = (now + OWED_PAGES_SETTLE).min(since + OWED_PAGES_MAX_WAIT);
+        self.owed = Some(OwedPages { since, due });
+    }
+
+    /// Sends the owed pages that `wanted` picks by index; the rest stay owed.
+    async fn send_owed(&mut self, sender: &mut Sender, wanted: impl Fn(usize) -> bool) -> bool {
+        let Some(pages) = self.sent_pages.clone().filter(|_| self.owed.is_some()) else {
+            self.owed = None;
+            return true;
+        };
+        let found = self.held.missing(&pages, wanted);
+        if !self.held.owes(&pages) {
+            self.owed = None;
+        }
+        found.is_empty() || send(sender, ServerMessage::More { version: self.sent_version, pages: found }).await
     }
 
     async fn send_marks(&self, snapshot: &Arc<Snapshot>, sender: &mut Sender) -> bool {
@@ -228,14 +256,11 @@ impl Connection {
             return true;
         };
         match message {
-            ClientMessage::Known { hashes } => self.pages.remember(hashes),
+            ClientMessage::Known { hashes } => self.held.remember(hashes),
             ClientMessage::Viewport { pages } => {
-                let batch = self.pages.look_at(&self.viewer, &pages).await;
-                return self.send_batch(batch, sender).await;
-            }
-            ClientMessage::Whole { wanted } => {
-                let batch = self.pages.want_whole(&self.viewer, wanted).await;
-                return self.send_batch(batch, sender).await;
+                self.visible = pages;
+                let visible = self.visible.clone();
+                return self.send_owed(sender, |index| visible.contains(&(index + 1))).await;
             }
             ClientMessage::Drafts { files } => self.change_drafts(files),
             ClientMessage::Refresh => {
@@ -306,6 +331,7 @@ impl Connection {
         self.session = session;
         self.sent_version = 0;
         self.sent_pages_version = 0;
-        self.pages.forget_sent();
+        self.sent_pages = None;
+        self.owed = None;
     }
 }

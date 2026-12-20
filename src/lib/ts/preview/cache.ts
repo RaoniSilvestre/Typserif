@@ -1,4 +1,4 @@
-import type { PageSize, PreviewPages } from './typst-api';
+import type { PreviewPages } from './typst-api';
 
 const DB_NAME = 'typserif-preview-cache';
 const OLD_DB_NAME = 'typstdrive-preview-cache';
@@ -12,7 +12,6 @@ const MAX_CHARS = 100_000_000;
 interface ProjectRecord {
 	key: string;
 	hashes: string[];
-	sizes?: (PageSize | null)[];
 	chars: number;
 	usedAt: number;
 }
@@ -100,12 +99,12 @@ export async function loadCachedPreview(userId: string, itemKey: string): Promis
 		const record = (await request(tx.objectStore(PROJECTS).get(projectKey(userId, itemKey)))) as ProjectRecord | undefined;
 		if (!record || !Array.isArray(record.hashes) || record.hashes.length === 0) return null;
 		const store = tx.objectStore(PAGES);
-		const svgs = await Promise.all(record.hashes.map((hash) => (hash ? (request(store.get(hash)) as Promise<unknown>) : '')));
+		const svgs = await Promise.all(record.hashes.map((hash) => request(store.get(hash)) as Promise<unknown>));
 		if (!svgs.every((svg): svg is string => typeof svg === 'string')) return null;
-		const hashes = await Promise.all(svgs.map((svg) => (svg ? pageHash(svg) : '')));
+		const hashes = await Promise.all(svgs.map(pageHash));
 		if (hashes.some((hash, i) => hash !== record.hashes[i])) return null;
 		touch(db, record);
-		return { svgs, hashes, sizes: record.sizes ?? [] };
+		return { svgs, hashes };
 	} catch {
 		return null;
 	}
@@ -119,7 +118,7 @@ function touch(db: IDBDatabase, record: ProjectRecord) {
 }
 
 export async function saveCachedPreview(userId: string, itemKey: string, pages: PreviewPages): Promise<void> {
-	const { svgs, hashes, sizes } = pages;
+	const { svgs, hashes } = pages;
 	if (hashes.length === 0 || hashes.length !== svgs.length) return;
 	const chars = svgs.reduce((total, svg) => total + svg.length, 0);
 	if (chars > MAX_CHARS) return;
@@ -132,9 +131,9 @@ export async function saveCachedPreview(userId: string, itemKey: string, pages: 
 		const key = projectKey(userId, itemKey);
 		const stored = new Set((await request(store.getAllKeys())) as string[]);
 		hashes.forEach((hash, i) => {
-			if (hash && !stored.has(hash)) store.put(svgs[i], hash);
+			if (!stored.has(hash)) store.put(svgs[i], hash);
 		});
-		const record: ProjectRecord = { key, hashes: [...hashes], sizes: [...sizes], chars, usedAt: Date.now() };
+		const record: ProjectRecord = { key, hashes: [...hashes], chars, usedAt: Date.now() };
 		projects.put(record);
 
 		const others = ((await request(projects.getAll())) as ProjectRecord[]).filter((p) => p.key !== key).sort((a, b) => b.usedAt - a.usedAt);

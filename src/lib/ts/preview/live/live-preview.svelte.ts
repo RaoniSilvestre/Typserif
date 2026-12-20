@@ -1,9 +1,6 @@
-import type { Caret, ClickSearch, ClickTarget, Diagnostic, DocumentStats, MarkPosition, MarkRequest, PagePoint, PageSize, PreviewPages, SelectionBox, SpeakerNote } from '../typst-api';
+import type { Caret, ClickSearch, ClickTarget, Diagnostic, DocumentStats, MarkPosition, MarkRequest, PagePoint, PreviewPages, SelectionBox, SpeakerNote } from '../typst-api';
 import { loadCachedPreview, saveCachedPreview } from '../cache';
-import { previewCompleteStore, wholePreviewStore } from '../preview-controls';
 import { UpdateHold } from './update-hold';
-
-type PageHash = string | null;
 
 export type LiveTarget = { kind: 'document' | 'project'; id: string };
 
@@ -15,8 +12,7 @@ type UpdateMessage = {
 	type: 'update';
 	version: number;
 	entrypoint: string;
-	hashes?: PageHash[];
-	sizes?: ([number, number] | null)[];
+	hashes?: string[];
 	pages: Record<string, string>;
 	stats?: DocumentStats;
 	notes?: (SpeakerNote | null)[];
@@ -25,7 +21,7 @@ type UpdateMessage = {
 	selection: SelectionBox[];
 };
 
-type MoreMessage = { type: 'more'; version: number; hashes: Record<number, string>; pages: Record<string, string> };
+type MoreMessage = { type: 'more'; version: number; pages: Record<string, string> };
 
 type ReplyMessage =
 	| { type: 'jump'; seq: number; positions: PagePoint[] }
@@ -44,16 +40,14 @@ const RETRY_MAX_MS = 30000;
 const REPLY_TIMEOUT_MS = 10000;
 const CACHE_SAVE_DELAY_MS = 2000;
 const DRAFTS_DELAY_MS = 150;
-const PX_PER_PT = 96 / 72;
 
 function socketUrl(target: LiveTarget) {
 	const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-	return `${protocol}//${window.location.host}/yjs/preview/${target.kind}/${encodeURIComponent(target.id)}?partial=1`;
+	return `${protocol}//${window.location.host}/yjs/preview/${target.kind}/${encodeURIComponent(target.id)}`;
 }
 
 export class LivePreview {
 	svgs = $state.raw<string[]>([]);
-	sizes = $state.raw<(PageSize | null)[]>([]);
 	errors = $state.raw<Diagnostic[]>([]);
 	stats = $state.raw<DocumentStats | null>(null);
 	notes = $state.raw<(SpeakerNote | null)[]>([]);
@@ -64,7 +58,7 @@ export class LivePreview {
 	version = $state(0);
 	connected = $state(false);
 
-	private hashes: PageHash[] = [];
+	private hashes: string[] = [];
 	private held = new Map<string, string>();
 	private socket: WebSocket | null = null;
 	private retryTimer: ReturnType<typeof setTimeout> | undefined;
@@ -84,8 +78,6 @@ export class LivePreview {
 	private cursor: CursorPosition | null = null;
 	private marks = '[]';
 	private receivedPages = false;
-	private wantsWhole = false;
-	private stopWatchingNeeds: () => void;
 
 	constructor(
 		private target: LiveTarget,
@@ -93,15 +85,12 @@ export class LivePreview {
 		private options: LivePreviewOptions = {}
 	) {
 		document.addEventListener('visibilitychange', this.saveWhenHidden);
-		this.stopWatchingNeeds = wholePreviewStore.subscribe((wanted) => this.setWhole(wanted));
 		this.loadCache();
 		this.connect();
 	}
 
 	close() {
 		this.closed = true;
-		this.stopWatchingNeeds();
-		previewCompleteStore.set(true);
 		clearTimeout(this.retryTimer);
 		clearTimeout(this.draftsTimer);
 		this.pageUpdates.stop();
@@ -112,15 +101,8 @@ export class LivePreview {
 		this.answerAll();
 	}
 
-	private loadedPages(): PreviewPages {
-		const svgs = this.hashes.map((hash) => (hash && this.held.get(hash)) || '');
-		return { svgs, hashes: this.hashes.map((hash, index) => (svgs[index] ? (hash ?? '') : '')), sizes: this.sizes };
-	}
-
-	private setWhole(wanted: boolean) {
-		if (wanted === this.wantsWhole) return;
-		this.wantsWhole = wanted;
-		this.send({ type: 'whole', wanted });
+	pages(): PreviewPages {
+		return { svgs: this.svgs, hashes: this.hashes };
 	}
 
 	setViewport(pages: number[]) {
@@ -190,7 +172,6 @@ export class LivePreview {
 			this.retryDelay = RETRY_MIN_MS;
 			if (this.held.size > 0) this.send({ type: 'known', hashes: [...this.held.keys()] });
 			if (this.viewport.length > 0) this.send({ type: 'viewport', pages: this.viewport });
-			if (this.wantsWhole) this.send({ type: 'whole', wanted: true });
 			if (this.draftFiles) this.send({ type: 'drafts', files: this.draftFiles });
 			if (this.cursor) this.send({ type: 'cursor', ...this.cursor, edited: false });
 			if (this.marks !== '[]') this.send({ type: 'marks', marks: JSON.parse(this.marks) });
@@ -262,9 +243,6 @@ export class LivePreview {
 		if (message.notes) this.notes = message.notes;
 		this.errors = message.errors;
 		this.showCaret(message);
-		if (message.sizes) {
-			this.sizes = message.sizes.map((size) => (size ? { width: size[0] * PX_PER_PT, height: size[1] * PX_PER_PT } : null));
-		}
 		if (message.hashes) {
 			this.receivedPages = true;
 			this.assemble(message.hashes, message.pages);
@@ -273,21 +251,20 @@ export class LivePreview {
 
 	private applyMore(message: MoreMessage) {
 		if (message.version !== this.version) return;
-		this.assemble(this.hashes.map((hash, index) => message.hashes[index] ?? hash), message.pages);
+		this.assemble(this.hashes, message.pages);
 	}
 
-	private assemble(hashes: PageHash[], incoming: Record<string, string>) {
+	private assemble(hashes: string[], incoming: Record<string, string>) {
 		for (const [hash, svg] of Object.entries(incoming)) this.held.set(hash, svg);
 		const previous = this.svgs;
-		const svgs = hashes.map((hash, index) => (hash ? this.held.get(hash) : undefined) ?? previous[index] ?? '');
+		const svgs = hashes.map((hash, index) => this.held.get(hash) ?? previous[index] ?? '');
 		const kept = new Map<string, string>();
 		for (const hash of hashes) {
-			const svg = hash ? this.held.get(hash) : undefined;
-			if (hash && svg !== undefined) kept.set(hash, svg);
+			const svg = this.held.get(hash);
+			if (svg !== undefined) kept.set(hash, svg);
 		}
 		this.held = kept;
 		this.hashes = hashes;
-		previewCompleteStore.set(hashes.every((hash) => hash !== null && kept.has(hash)));
 		this.svgs = svgs;
 		this.scheduleCacheSave();
 	}
@@ -296,13 +273,10 @@ export class LivePreview {
 		if (!this.cacheOwner) return;
 		const cached = await loadCachedPreview(this.cacheOwner, this.cacheKey());
 		if (!cached || this.receivedPages || this.closed) return;
-		cached.hashes.forEach((hash, index) => {
-			if (hash) this.held.set(hash, cached.svgs[index]);
-		});
-		this.hashes = cached.hashes.map((hash) => hash || null);
-		this.sizes = cached.sizes;
+		cached.hashes.forEach((hash, index) => this.held.set(hash, cached.svgs[index]));
+		this.hashes = cached.hashes;
 		this.svgs = cached.svgs;
-		this.send({ type: 'known', hashes: [...this.held.keys()] });
+		this.send({ type: 'known', hashes: cached.hashes });
 	}
 
 	private cacheKey() {
@@ -318,8 +292,9 @@ export class LivePreview {
 	private saveCache() {
 		clearTimeout(this.cacheTimer);
 		this.cacheTimer = undefined;
-		if (!this.cacheOwner || this.held.size === 0) return;
-		saveCachedPreview(this.cacheOwner, this.cacheKey(), this.loadedPages());
+		if (!this.cacheOwner || this.hashes.length === 0 || this.hashes.length !== this.svgs.length) return;
+		if (!this.hashes.every((hash) => this.held.has(hash))) return;
+		saveCachedPreview(this.cacheOwner, this.cacheKey(), this.pages());
 	}
 
 	private saveWhenHidden = () => {
