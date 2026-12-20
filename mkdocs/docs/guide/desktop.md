@@ -27,6 +27,7 @@
 - Share cloud items, star them, restore them from the trash, and search inside cloud documents.
 - Use templates and packages published on your server, and publish a cloud project as a package.
 - Keep the app in the tray and start it when you sign in, in **Settings → System**.
+- Update from inside the app with **Restart and update** when a new version is out, from version 2.5.2. Your open files are saved first. It looks for new versions on GitHub, which you can turn off in **Settings → System**. The Arch package is updated with your package manager instead.
 - Write a quick note from anywhere with `Ctrl+Alt+N` (`Cmd+Option+N` on a Mac) or **Quick note** in the tray menu. Notes are saved in a **Quick notes** folder in your workspace and, when you are signed in, can be added to your cloud drive too. Turn the shortcut off in **Settings → System**.
 - Move between pages and zoom the preview with **Fit width**, **Fit page** or a set size from the zoom menu above it.
 - Use Vim or Emacs keys, and turn off the `/` command list, in **Settings → Editor**.
