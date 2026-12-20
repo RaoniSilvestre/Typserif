@@ -5,12 +5,15 @@ pub mod drawing;
 pub mod handlers;
 pub mod inputs;
 pub mod messages;
+pub mod page_delivery;
+pub mod page_feed;
 pub mod pages;
 pub mod policy;
 pub mod session;
 pub mod shared_compiles;
 pub mod socket;
 pub mod thumbnails;
+pub mod view;
 
 use std::future::Future;
 

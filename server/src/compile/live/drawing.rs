@@ -1,9 +1,8 @@
-use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 use std::time::Instant;
 
-use typst_layout::Page;
-
-use crate::compile::compiler::{compile_paged, export_svg_pages, extract_stats, requested_drawings, run_blocking, svg_options, CompileFailure, CompiledDocument, DocumentStats, ProjectInput};
+use super::pages::{self, KnownPages, PageEntry, PageSize};
+use crate::compile::compiler::{compile_paged, extract_stats, requested_drawings, run_blocking, svg_options, CompileFailure, CompiledDocument, DocumentStats, ProjectInput};
 use crate::compile::positions::with_utf16_ranges;
 use crate::compile::prepared_files::{PreparedFiles, SourceCache};
 use crate::compile::render::{self, RenderFailure};
@@ -19,50 +18,58 @@ pub struct LiveInput {
 
 pub struct LivePage {
     pub key: u128,
+    pub size: Option<PageSize>,
     pub svg: Option<String>,
 }
 
 pub struct LiveCompile {
-    pub pages: Vec<LivePage>,
+    pub pages: Vec<Arc<PageEntry>>,
+    pub known: KnownPages,
     pub stats: DocumentStats,
     pub notes: Option<Vec<Option<Note>>>,
-    pub compiled: Option<CompiledDocument>,
+    pub compiled: Option<Arc<CompiledDocument>>,
     pub drawings: Vec<String>,
 }
 
-pub async fn compile_latex(input: ProjectInput) -> Result<LiveCompile, RenderFailure> {
+pub async fn compile_latex(input: ProjectInput, known: KnownPages) -> Result<LiveCompile, RenderFailure> {
     let preview = render::preview(input).await?;
-    let pages = preview.svgs.into_iter().map(|svg| LivePage { key: typst::utils::hash128(svg.as_str()), svg: Some(svg) }).collect();
-    Ok(LiveCompile { pages, stats: preview.stats, notes: preview.notes, compiled: None, drawings: Vec::new() })
+    let assembled = tokio::task::spawn_blocking(move || {
+        let pages = preview.svgs.into_iter().map(|svg| LivePage { key: typst::utils::hash128(svg.as_str()), size: None, svg: Some(svg) }).collect();
+        pages::assemble(pages, known)
+    });
+    let (pages, known) = assembled.await.map_err(|_| RenderFailure::Stopped)?;
+    Ok(LiveCompile { pages, known, stats: preview.stats, notes: preview.notes, compiled: None, drawings: Vec::new() })
 }
 
-pub async fn compile(input: LiveInput, drawn: HashSet<u128>) -> Result<LiveCompile, RenderFailure> {
-    match run_blocking(move |_| compile_and_draw(input, &drawn)).await {
+pub async fn compile(input: LiveInput, known: KnownPages, watched: Vec<usize>) -> Result<LiveCompile, RenderFailure> {
+    match run_blocking(move |_| compile_and_draw(input, known, &watched)).await {
         Ok(result) => result.map_err(RenderFailure::Typst),
         Err(error) => Err(render::job_failure(error)),
     }
 }
 
-fn compile_and_draw(input: LiveInput, drawn: &HashSet<u128>) -> Result<LiveCompile, CompileFailure> {
+fn compile_and_draw(input: LiveInput, known: KnownPages, watched: &[usize]) -> Result<LiveCompile, CompileFailure> {
     let world = MemoryWorld::from_prepared(&input.entrypoint, input.files, false, input.sources);
     let compile_started = Instant::now();
     let compiled = compile_paged(&world);
     metrics::record(Metric::TypstCompile, compile_started.elapsed(), compiled.is_err());
     let document = compiled.map_err(|failure| with_utf16_ranges(&world, failure))?;
 
-    let draw_started = Instant::now();
-    let options = svg_options(&document);
-    let options_key = typst::utils::hash128(&format!("{options:?}"));
-    let keys: Vec<u128> = document.pages().iter().map(|page| typst::utils::hash128(&(page, options_key))).collect();
-    let mut queued = HashSet::new();
-    let to_draw: Vec<usize> = (0..keys.len()).filter(|&index| !drawn.contains(&keys[index]) && queued.insert(keys[index])).collect();
-    let pages_to_draw: Vec<&Page> = to_draw.iter().map(|&index| &document.pages()[index]).collect();
-    let mut new_svgs: HashMap<usize, String> = to_draw.into_iter().zip(export_svg_pages(&pages_to_draw, &options)).collect();
-    let pages = keys.into_iter().enumerate().map(|(index, key)| LivePage { key, svg: new_svgs.remove(&index) }).collect();
-    metrics::record(Metric::LivePreviewDraw, draw_started.elapsed(), false);
+    let options_key = typst::utils::hash128(&format!("{:?}", svg_options(&document)));
+    let pages = document
+        .pages()
+        .iter()
+        .map(|page| {
+            let size = page.frame.size();
+            LivePage { key: typst::utils::hash128(&(page, options_key)), size: Some([size.x.to_pt(), size.y.to_pt()]), svg: None }
+        })
+        .collect();
 
     let stats = extract_stats(&document);
     let notes = page_notes(&world, &document);
     let drawings = requested_drawings(&document);
-    Ok(LiveCompile { pages, stats, notes, compiled: Some(CompiledDocument { world, document }), drawings })
+    let compiled = CompiledDocument { world, document };
+    let (pages, known) = pages::assemble(pages, known);
+    pages::draw(&pages, &compiled, watched);
+    Ok(LiveCompile { pages, known, stats, notes, compiled: Some(Arc::new(compiled)), drawings })
 }

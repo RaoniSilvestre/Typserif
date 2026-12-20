@@ -6,7 +6,7 @@ use tokio::task::AbortHandle;
 
 use super::compile_loop::CompileLoop;
 use super::inputs::Drafts;
-use super::pages::PageEntry;
+use super::pages::Pages;
 use super::{LiveTarget, Viewer};
 use crate::compile::compiler::{CompiledDocument, DocumentStats};
 use crate::compile::handlers::Diagnostic;
@@ -17,7 +17,7 @@ pub struct Snapshot {
     pub version: u64,
     pub pages_version: u64,
     pub entrypoint: String,
-    pub pages: Arc<Vec<Arc<PageEntry>>>,
+    pub pages: Pages,
     pub stats: Option<DocumentStats>,
     pub notes: Option<Vec<Option<Note>>>,
     pub errors: Vec<Diagnostic>,

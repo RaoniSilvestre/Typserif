@@ -1,9 +1,9 @@
-import type { Diagnostic, PagePoint } from './typst-api';
+import type { Diagnostic, PagePoint, PageSize } from './typst-api';
 
 export type PreviewJump = PagePoint & { seq: number };
 
 export type EditorMessage =
-	| { type: 'pages'; svgs: string[] }
+	| { type: 'pages'; svgs: string[]; sizes: (PageSize | null)[] }
 	| { type: 'errors'; errors: Diagnostic[] }
 	| { type: 'jump'; jump: PreviewJump }
 	| { type: 'zoom'; zoom: number }

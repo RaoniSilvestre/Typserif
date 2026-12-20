@@ -4,7 +4,8 @@ use std::sync::{Arc, LazyLock, Mutex, Weak};
 
 use tokio::sync::OnceCell;
 
-use super::pages::{DrawnPages, PageEntry};
+use super::pages::{KnownPages, Pages};
+use super::view::WatchedPages;
 use super::LiveTarget;
 use crate::compile::compiler::{CompiledDocument, DocumentStats};
 use crate::compile::handlers::{failure_diagnostics, Diagnostic};
@@ -15,8 +16,8 @@ const RECENT_COMPILES: usize = 4;
 const MISSING_INPUT_MESSAGES: [&str; 4] = ["file not found", "failed to load file", "package not found", "package found, but version"];
 
 pub struct CompiledPages {
-    pub pages: Arc<Vec<Arc<PageEntry>>>,
-    pub drawn: DrawnPages,
+    pub pages: Pages,
+    pub known: KnownPages,
     pub stats: DocumentStats,
     pub notes: Option<Vec<Option<Note>>>,
     pub compiled: Option<Arc<CompiledDocument>>,
@@ -60,6 +61,7 @@ type CompileSlot = Arc<OnceCell<RenderOutcome>>;
 #[derive(Default)]
 pub struct SharedCompiles {
     recent: Mutex<VecDeque<(u128, CompileSlot)>>,
+    watched: Arc<WatchedPages>,
 }
 
 static TARGETS: LazyLock<Mutex<HashMap<LiveTarget, Weak<SharedCompiles>>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
@@ -76,6 +78,10 @@ pub fn for_target(target: &LiveTarget) -> Arc<SharedCompiles> {
 }
 
 impl SharedCompiles {
+    pub fn watched_pages(&self) -> Arc<WatchedPages> {
+        self.watched.clone()
+    }
+
     fn slot(&self, input_key: u128) -> CompileSlot {
         let mut recent = self.recent.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         if let Some((_, slot)) = recent.iter().find(|(key, _)| *key == input_key) {
