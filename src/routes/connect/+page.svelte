@@ -4,6 +4,7 @@
     import { brandingStore } from '#lib/ts/themes/branding';
     import { fetchUser, userStore } from '#lib/ts/account/auth';
     import { createConnectCode, fetchOwnLimits, type ConnectCode, type NewKeyRequest, type OwnLimits } from '#lib/ts/account/api-keys';
+    import UserAvatar from '#lib/components/UserAvatar.svelte';
     import AuthShell from '#lib/components/auth/AuthShell.svelte';
     import FormNotice from '#lib/components/auth/FormNotice.svelte';
     import OneTimeCode from '#lib/components/auth/OneTimeCode.svelte';
@@ -52,15 +53,18 @@
 
 <AuthShell
     title="Connect an app"
-    subtitle={approved ? 'Enter this one-time code in the app to finish.' : 'Choose what the app may do, then enter the code you get in the app.'}
+    subtitle={approved ? 'Enter this one-time code in the app to finish.' : 'Choose what the app may do. You then get a one-time code to enter in the app.'}
     icon="mdi:connection"
     wide={!approved}
 >
-    <div class="space-y-4">
+    <div class="space-y-6">
         {#if $userStore}
-            <p class="text-center text-sm text-[var(--color-ink-muted)]">
-                Signed in as <span class="font-semibold text-[var(--color-ink)]">{$userStore.username}</span>
-            </p>
+            <div class="flex items-center gap-3 rounded-md bg-[var(--color-surface-muted)] px-3 py-2.5">
+                <UserAvatar sizeClass="h-8 w-8" textClass="text-sm" />
+                <p class="min-w-0 text-sm text-[var(--color-ink-muted)]">
+                    Connecting to the account <span class="font-semibold text-[var(--color-ink)]">{$userStore.username}</span>
+                </p>
+            </div>
         {/if}
         {#if errorMessage}
             <FormNotice>{errorMessage}</FormNotice>

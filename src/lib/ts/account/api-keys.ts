@@ -79,11 +79,11 @@ export async function fetchOwnLimits(): Promise<OwnLimits> {
 }
 
 export const API_SCOPES = [
-    { id: 'render', label: 'Render', description: 'Turn documents and Typst or LaTeX code into PDFs and images.' },
-    { id: 'read', label: 'Read', description: 'Find and read your documents, projects and files.' },
-    { id: 'review', label: 'Review', description: 'Read and add comments and suggestions.' },
-    { id: 'edit', label: 'Edit', description: 'Create and change documents and projects, upload files, and accept suggestions.' },
-    { id: 'git', label: 'Git', description: 'Import repositories, and pull and push linked projects.' }
+    { id: 'render', label: 'Render', icon: 'mdi:file-image-outline', description: 'Turn documents and Typst or LaTeX code into PDFs and images.' },
+    { id: 'read', label: 'Read', icon: 'mdi:eye-outline', description: 'Find and read your documents, projects and files.' },
+    { id: 'review', label: 'Review', icon: 'mdi:comment-text-outline', description: 'Read and add comments and suggestions.' },
+    { id: 'edit', label: 'Edit', icon: 'mdi:pencil-outline', description: 'Create and change documents and projects, upload files, and accept suggestions.' },
+    { id: 'git', label: 'Git', icon: 'mdi:source-branch', description: 'Import repositories, and pull and push linked projects.' }
 ];
 
 export const EXPIRY_CHOICES = [
