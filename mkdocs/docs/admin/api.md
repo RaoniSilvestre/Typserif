@@ -28,6 +28,8 @@ Keys can only render and read until you turn these on. They apply to everyone, a
 
 People choose the scopes when they create a key. A key can never do more than its owner could in the web app. Every change is in the audit log with the name of the key. Choose **Changes by API keys** there to see only these.
 
+AI apps connected with [Typserif MCP](../guide/mcp.md) use these keys too, so the same settings decide what they may do.
+
 ## Limits for one person
 
 The user list shows each account's access, limits, keys and requests today. **Edit limits** gives one person different limits and permissions. Leave a field empty to keep the default, or use **Reset to defaults**. Accounts with their own limits are marked **Custom**.

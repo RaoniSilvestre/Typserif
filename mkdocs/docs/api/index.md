@@ -67,6 +67,8 @@ Content-Type: application/json
 
 Codes work once and expire after 10 minutes. A wrong or old code returns `401`, and too many wrong codes from one address return `429`. The key is a normal API key: it is listed in **Settings → API Keys**, where the user can delete it.
 
+[Typserif MCP](../guide/mcp.md) connects AI apps this way.
+
 ### Scopes and expiry
 
 Each key has one or more scopes:

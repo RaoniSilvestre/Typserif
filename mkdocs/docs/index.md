@@ -56,6 +56,9 @@ You run Typserif on your own server, so your documents stay with you.
 **Take it offline**
 :   The [Typserif Desktop](guide/desktop.md) app keeps your Typserif documents in sync on your computer.
 
+**Connect AI apps**
+:   With [Typserif MCP](guide/mcp.md), apps such as Claude, ChatGPT and Gemini can read, review or edit your documents, with only the permissions you choose.
+
 ## Where to go next
 
 <div class="grid cards" markdown>
