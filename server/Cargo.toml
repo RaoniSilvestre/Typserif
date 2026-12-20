@@ -60,5 +60,8 @@ cookie = { version = "0.18.3", features = ["signed"] }
 ldap3 = { version = "0.12.1", default-features = false, features = ["tls-rustls-ring"] }
 lettre = { version = "0.11.24", default-features = false, features = ["builder", "hostname", "smtp-transport", "pool", "tokio1", "tokio1-rustls-tls"] }
 
+[dev-dependencies]
+tower = { version = "0.5.3", features = ["util"] }
+
 [lints.clippy]
 result_large_err = "allow"

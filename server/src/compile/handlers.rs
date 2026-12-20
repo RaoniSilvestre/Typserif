@@ -101,7 +101,7 @@ pub(crate) struct CompileSource {
 
 const OUTSIDE_PROJECT_FILE: &str = "@package";
 
-fn diagnostic_file(diagnostic: &typst::diag::SourceDiagnostic) -> Option<String> {
+pub(crate) fn diagnostic_file(diagnostic: &typst::diag::SourceDiagnostic) -> Option<String> {
     let id = diagnostic.span.id()?;
     Some(crate::compile::world::project_path(id).unwrap_or_else(|| OUTSIDE_PROJECT_FILE.to_string()))
 }

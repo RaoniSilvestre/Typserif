@@ -8,6 +8,8 @@ export type ApiKey = {
     scopes: string;
     expires_at: string | null;
     custom_rate_limit: number | null;
+    include_shared: number;
+    limited_items: number;
 };
 
 export type CreatedApiKey = {
@@ -20,11 +22,26 @@ export type CreatedApiKey = {
     expires_at: string | null;
     rate_limit: number;
     custom_rate_limit: number | null;
+    include_shared: number;
+    limited_items: number;
+};
+
+export type KeyItemKind = 'document' | 'project' | 'folder';
+
+export type KeyItemChoice = { kind: KeyItemKind; id: string; title: string };
+
+export const KEY_ITEM_ICONS: Record<KeyItemKind, string> = {
+    document: 'mdi:file-document-outline',
+    project: 'mdi:folder-file-outline',
+    folder: 'mdi:folder-outline'
 };
 
 export const API_SCOPES = [
     { id: 'render', label: 'Render', description: 'Compile Typst and LaTeX code with POST /v1/render and /v1/latex.' },
-    { id: 'read', label: 'Read only', description: 'List and read your documents and projects.' }
+    { id: 'read', label: 'Read only', description: 'List and read your documents and projects.' },
+    { id: 'review', label: 'Review', description: 'Read and add comments and suggestions.' },
+    { id: 'edit', label: 'Edit', description: 'Create and change documents and projects, upload files, and accept suggestions.' },
+    { id: 'git', label: 'Git', description: 'Import repositories, and pull and push linked projects.' }
 ];
 
 export const EXPIRY_CHOICES = [
@@ -45,7 +62,9 @@ export function keyFromCreated(created: CreatedApiKey): ApiKey {
         rate_limit: created.rate_limit,
         scopes: created.scopes,
         expires_at: created.expires_at,
-        custom_rate_limit: created.custom_rate_limit
+        custom_rate_limit: created.custom_rate_limit,
+        include_shared: created.include_shared,
+        limited_items: created.limited_items
     };
 }
 

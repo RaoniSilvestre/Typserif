@@ -1,10 +1,12 @@
 pub mod entrypoints;
+pub mod file_changes;
 pub mod file_data;
 pub mod files;
 pub mod folders;
 pub mod handlers;
 pub mod paths;
 pub mod reviews;
+pub mod uploads;
 pub mod versions;
 pub mod zip_import;
 

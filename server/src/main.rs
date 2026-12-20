@@ -58,6 +58,28 @@ pub struct AppState {
     pub themes: Arc<RwLock<themes::cache::ThemeCache>>,
 }
 
+impl AppState {
+    pub fn new(db: AnyPool, key: Key) -> Self {
+        let cluster = Arc::new(cluster::Cluster::from_environment());
+        Self {
+            live_rooms: Arc::new(Mutex::new(HashMap::new())),
+            db,
+            key,
+            rate_limiter: Arc::new(Mutex::new(HashMap::new())),
+            device_presence: Arc::new(Mutex::new(HashMap::new())),
+            device_events: Arc::new(Mutex::new(HashMap::new())),
+            live_sessions: Arc::new(Mutex::new(HashMap::new())),
+            live_documents: Arc::new(Mutex::new(HashMap::new())),
+            cluster: cluster.clone(),
+            file_storage: Arc::new(file_storage::FileStorage::from_environment()),
+            login_guard: Arc::new(accounts::login_guard::LoginGuard::shared_through(cluster)),
+            mailer: Arc::new(email::Mailer::from_environment()),
+            sso: Arc::new(accounts::sso::SsoRegistry::from_environment()),
+            themes: Arc::new(RwLock::new(themes::cache::ThemeCache::default())),
+        }
+    }
+}
+
 impl axum::extract::FromRef<AppState> for Key {
     fn from_ref(state: &AppState) -> Self {
         state.key.clone()
@@ -105,23 +127,7 @@ async fn main() {
         }
     };
 
-    let cluster = Arc::new(cluster::Cluster::from_environment());
-    let state = AppState {
-        live_rooms: Arc::new(Mutex::new(HashMap::new())),
-        db,
-        key,
-        rate_limiter: Arc::new(Mutex::new(HashMap::new())),
-        device_presence: Arc::new(Mutex::new(HashMap::new())),
-        device_events: Arc::new(Mutex::new(HashMap::new())),
-        live_sessions: Arc::new(Mutex::new(HashMap::new())),
-        live_documents: Arc::new(Mutex::new(HashMap::new())),
-        cluster: cluster.clone(),
-        file_storage: Arc::new(file_storage::FileStorage::from_environment()),
-        login_guard: Arc::new(accounts::login_guard::LoginGuard::shared_through(cluster)),
-        mailer: Arc::new(email::Mailer::from_environment()),
-        sso: Arc::new(accounts::sso::SsoRegistry::from_environment()),
-        themes: Arc::new(RwLock::new(themes::cache::ThemeCache::default())),
-    };
+    let state = AppState::new(db, key);
 
     accounts::two_factor::reset_from_environment(&state).await;
     accounts::two_factor::secrets::reseal_legacy_secrets(&state).await;

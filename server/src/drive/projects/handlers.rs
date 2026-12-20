@@ -100,7 +100,11 @@ pub async fn create_project(
 ) -> Result<Json<Project>, (StatusCode, String)> {
     let user_id = jar.get("session_user_id").map(|c| c.value().to_string())
         .ok_or((StatusCode::UNAUTHORIZED, "Not logged in".to_string()))?;
-    require_owned_folder(&state, &payload.folder_id, &user_id).await?;
+    Ok(Json(new_project(&state, &user_id, &user_id, &payload).await?))
+}
+
+pub async fn new_project(state: &AppState, owner_id: &str, actor_id: &str, payload: &CreateProjectRequest) -> Result<Project, (StatusCode, String)> {
+    require_owned_folder(state, &payload.folder_id, owner_id).await?;
 
     let project_id = Uuid::new_v4().to_string();
     let language = latex::parse_language(payload.language.as_deref())?;
@@ -108,7 +112,7 @@ pub async fn create_project(
 
     sqlx::query(sql("INSERT INTO projects (id, owner_id, folder_id, name, entrypoint) VALUES ($1, $2, $3, $4, $5)"))
     .bind(&project_id)
-    .bind(&user_id)
+    .bind(owner_id)
     .bind(&payload.folder_id)
     .bind(&payload.name)
     .bind(entrypoint)
@@ -142,13 +146,13 @@ pub async fn create_project(
         .await;
     }
 
-    crate::integrations::webhooks::emit(&state, &project.owner_id, "created", crate::integrations::webhooks::EventDetails {
+    crate::integrations::webhooks::emit(state, &project.owner_id, "created", crate::integrations::webhooks::EventDetails {
         item_kind: "project",
         item_id: project.id.clone(),
-        actor_id: user_id.clone(),
+        actor_id: actor_id.to_string(),
         text: None,
     });
-    Ok(Json(project))
+    Ok(project)
 }
 
 pub async fn get_project(
