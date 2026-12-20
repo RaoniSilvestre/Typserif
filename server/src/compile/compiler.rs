@@ -227,7 +227,7 @@ pub fn spawn_cache_eviction() {
     let max_idle_ticks = env_usize("TYPST_CACHE_MAX_IDLE_MINUTES", 60).max(1);
     let max_memory = cache_memory_budget();
     tracing::info!(
-        "Typst cache: entries dropped after {max_idle_ticks} min unused, or after 1 min above {} MB resident",
+        "Cache keeps results for {max_idle_ticks} min, or for 1 min when memory use is above {} MB",
         max_memory / 1_000_000
     );
     std::thread::Builder::new()
@@ -236,7 +236,7 @@ pub fn spawn_cache_eviction() {
             std::thread::sleep(CACHE_TICK);
             let over_budget = resident_bytes().is_some_and(|rss| rss > max_memory);
             if over_budget {
-                tracing::info!("Typst cache: over the memory budget, dropping entries unused for 1 min");
+                tracing::info!("Memory use is high, so the cache only keeps results from the last minute");
             }
             typst::comemo::evict(if over_budget { 1 } else { max_idle_ticks });
         })

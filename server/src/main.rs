@@ -5,7 +5,6 @@ use std::collections::HashMap;
 use tokio::sync::{broadcast, Mutex, RwLock};
 
 use desktop::devices::{DeviceEvent, DevicePresence};
-use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 
 mod accounts;
 mod admin;
@@ -22,6 +21,7 @@ mod fonts;
 mod git;
 mod http;
 mod integrations;
+mod logging;
 mod metrics;
 mod notifications;
 mod packages;
@@ -95,15 +95,7 @@ fn install_crypto_provider() {
 async fn main() {
     dotenvy::dotenv().ok();
 
-    tracing_subscriber::registry()
-        .with(
-            tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| "server=debug,tower_http=debug".into()),
-        )
-        .with(tracing_subscriber::fmt::layer())
-        .init();
-
-    tracing::info!("Starting Typserif Server");
+    logging::start();
     install_crypto_provider();
 
     let db = db::init_db().await;
@@ -157,7 +149,10 @@ async fn main() {
 
     let port = std::env::var("PORT").unwrap_or_else(|_| "3000".to_string());
     let (listener, addr) = bind_listener(&port).await;
-    tracing::info!("Server listening on http://{}", addr);
+    match http::site_url::public_url() {
+        Some(address) => tracing::info!("Ready at {address} (listening on {addr})"),
+        None => tracing::info!("Ready, listening on http://{addr}"),
+    }
     axum::serve(listener, app.into_make_service_with_connect_info::<std::net::SocketAddr>())
         .await
         .unwrap();

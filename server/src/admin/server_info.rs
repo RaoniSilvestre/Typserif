@@ -23,6 +23,7 @@ const KNOWN_VARIABLES: &[KnownVariable] = &[
     variable("PORT", "Server", "Port the HTTP server listens on.", Some("3000")),
     variable("STATIC_DIR", "Server", "Folder with the built web app.", Some("../build")),
     variable("RUST_LOG", "Server", "Log filter.", Some("server=debug,tower_http=debug")),
+    variable("LOG_FORMAT", "Server", "How log lines look. full adds exact times and module names.", Some("readable")),
     variable("UPLOAD_MAX_MB", "Server", "The largest file people can upload, in MB.", Some("25")),
     variable("REMOTE_CACHE_MB", "Server", "Memory for files that documents load from web addresses, kept for 10 minutes.", Some("256")),
     variable("REMOTE_URLS_ALLOW_PRIVATE", "Server", "Let documents load images and files from private network addresses.", Some("off")),

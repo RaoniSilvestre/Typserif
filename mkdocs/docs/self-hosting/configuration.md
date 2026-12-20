@@ -35,6 +35,7 @@ Only `COOKIE_SECRET` and `PUBLIC_URL` matter for most installs. Everything else 
 | `HOST` | `0.0.0.0` | The address Typserif listens on. The default accepts IPv4 only. Set `::` to turn on IPv6, which on Linux normally accepts IPv4 too. |
 | `PORT` | `3000` | The port Typserif listens on inside the container. |
 | `RUST_LOG` | `server=debug,tower_http=debug` | How much is written to the logs. `info` is quieter. |
+| `LOG_FORMAT` | `readable` | How log lines look. `full` adds exact times and module names, for log tools. Set `NO_COLOR=1` to leave out colors. |
 | `STATIC_DIR` | `/app/build` | Where the web app files are. Only change this outside Docker. |
 
 ## Database

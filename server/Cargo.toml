@@ -9,6 +9,7 @@ axum = { version = "0.8.9", features = ["ws", "multipart", "macros"] }
 axum-extra = { version = "0.12.6", features = ["cookie", "cookie-private", "cookie-signed"] }
 tokio = { version = "1.53.3", features = ["full", "macros", "rt-multi-thread"] }
 tracing = "0.1.44"
+tracing-log = "0.2.0"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 sqlx = { version = "0.9.1", features = ["postgres", "sqlite", "mysql", "any", "runtime-tokio", "tls-rustls-ring-webpki", "chrono", "uuid"] }
 serde = { version = "1.0.229", features = ["derive"] }
