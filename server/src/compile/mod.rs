@@ -3,6 +3,7 @@ pub mod fonts;
 pub mod format;
 pub mod handlers;
 pub mod latex;
+pub mod light_thumbnails;
 pub mod limits;
 pub mod live;
 pub mod lsp;

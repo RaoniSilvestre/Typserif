@@ -145,6 +145,7 @@ async fn main() {
     metrics::start();
     api::usage_buffer::spawn(state.clone());
     compile::warm_up::spawn_start_up_warm_up(state.clone());
+    compile::light_thumbnails::spawn_cleanup(state.clone());
     compile::latex::policy::reload(&state).await;
     compile::lsp::policy::reload(&state).await;
     compile::live::policy::reload(&state).await;

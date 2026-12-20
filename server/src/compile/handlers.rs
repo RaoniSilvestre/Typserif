@@ -10,7 +10,7 @@ use std::collections::{HashMap, HashSet};
 
 use crate::compile::compiler::{CompileFailure, DocumentStats, ProjectInput};
 use crate::compile::latex;
-use crate::compile::{preview, warm_up};
+use crate::compile::{light_thumbnails, preview, warm_up};
 use crate::compile::render::{self, RenderFailure};
 use crate::compile::speaker_notes::Note;
 use crate::sharing::access;
@@ -201,6 +201,19 @@ pub(crate) async fn current_text(state: &AppState, document_id: &str) -> String 
 }
 
 pub(crate) async fn save_thumbnail(state: &AppState, target: ThumbnailTarget, thumbnail: &str) {
+    if light_thumbnails::is_light(thumbnail) {
+        return store_thumbnail(state, target, thumbnail).await;
+    }
+    let state = state.clone();
+    let thumbnail = thumbnail.to_string();
+    tokio::spawn(async move {
+        if let Some(light) = light_thumbnails::lighten(thumbnail).await {
+            store_thumbnail(&state, target, &light).await;
+        }
+    });
+}
+
+async fn store_thumbnail(state: &AppState, target: ThumbnailTarget, thumbnail: &str) {
     let (statement, item_id) = match &target {
         ThumbnailTarget::Document(id) => ("UPDATE documents SET thumbnail_svg = $1 WHERE id = $2", id),
         ThumbnailTarget::Project(id) => ("UPDATE projects SET thumbnail_svg = $1 WHERE id = $2", id),
